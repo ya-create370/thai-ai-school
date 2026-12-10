@@ -139,5 +139,15 @@
   "voice.settings": "音声の設定",
   "live.mic_level": "マイクの音量",
   "live.example": "標準の声でお手本：",
-  "home.greeting_target": "สวัสดีครับ"
+  "home.greeting_target": "สวัสดีครับ",
+  "home.recent": "最近の授業",
+  "home.recent_all": "すべて見る",
+  "home.recent_none": "まだ授業がありません。最初の授業を始めましょう。",
+  "home.recent_turns": "{n}回のやりとり",
+  "chart.title": "習得度の推移",
+  "chart.empty": "授業を終えると、ここに推移が表示されます。",
+  "chart.avg_quality": "授業ごとの平均点（0〜5。高いほど定着）",
+  "chart.accuracy": "授業ごとの正答率（%）",
+  "chart.distribution": "いまの習得度の内訳（語彙と文法の件数）",
+  "chart.level": "習得度{n}"
 }

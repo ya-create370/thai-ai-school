@@ -1,5 +1,6 @@
 // 個人専属AIタイ語スクール PWA（ビルド工程なし）。画面の文言はすべて i18n/*.json から読む。
 import { chunkForTts, cleanForSpeech, splitByScript, targetSegments, toPlayable } from './speech.js';
+import { barChart, lessonStats, lineChart, masteryDistribution } from './charts.js';
 import { canLive, prepareLive, startLive } from './live.js';
 import { canRecord, closeMic, openMic, recordUtterance } from './recorder.js';
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
@@ -115,7 +116,7 @@ async function renderHome() {
   const lang = p.target_language;
   const today = todayStr();
   const cnt = (table, build) => build(sb.from(table).select('id', { count: 'exact', head: true }).eq('language', lang));
-  const [ls, due1, due2, due3, mis, active, used] = await Promise.all([
+  const [ls, due1, due2, due3, mis, active, used, recent] = await Promise.all([
     sb.from('learning_state').select('*').eq('language', lang).maybeSingle(),
     cnt('vocabulary', (q) => q.lte('next_review_date', today)),
     cnt('grammar', (q) => q.lte('next_review_date', today)),
@@ -123,6 +124,7 @@ async function renderHome() {
     cnt('mistakes', (q) => q.in('retest_result', ['pending', 'wrong'])),
     sb.from('lessons').select('id').eq('status', 'active').order('started_at', { ascending: false }).limit(1).maybeSingle(),
     sb.rpc('usage_since', { p_since: monthStart() }),
+    sb.from('lessons').select('id,started_at,status,turn_count,summary').eq('language', lang).order('started_at', { ascending: false }).limit(5),
   ]);
   const limit = p.monthly_budget_jpy ?? cfg.MONTHLY_BUDGET_JPY_DEFAULT;
   const usedJpy = Number(used.data ?? 0);
@@ -135,6 +137,13 @@ async function renderHome() {
     onclick: () => (active.data ? resumeLesson(active.data.id) : startLesson()) },
     active.data ? t('home.resume') : t('home.start'));
 
+  const fmtDay = (iso) => new Date(iso).toLocaleDateString(undefined, { month: 'numeric', day: 'numeric', weekday: 'short' });
+  const recentCard = h('section', { class: 'card' },
+    h('div', { class: 'row between' }, h('h2', {}, t('home.recent')),
+      h('button', { class: 'ghost', onclick: () => { S.karteTab = 'lessons'; go('karte'); } }, t('home.recent_all'))),
+    (recent.data || []).length ? recent.data.map((l) => h('div', { class: 'item' },
+      h('div', { class: 'row between' }, h('b', {}, fmtDay(l.started_at)), h('span', { class: 'chip' }, t('home.recent_turns', { n: l.turn_count }))),
+      l.summary && h('div', { class: 'muted recent-summary' }, l.summary))) : h('p', { class: 'muted' }, t('home.recent_none')));
   const startCard = h('section', { class: 'hero' },
     h('p', { class: 'hero-th', lang: p.target_language }, t('home.greeting_target')),
     h('p', { class: 'hero-lead' }, t('home.greeting')),
@@ -147,7 +156,8 @@ async function renderHome() {
     h('div', { class: 'home-grid' },
       h('div', { class: 'home-main' }, startCard,
         h('section', { class: 'card' }, h('h2', {}, t('home.next_plan')),
-          h('p', { class: 'pre' }, ls.data?.next_plan || t('home.no_plan')))),
+          h('p', { class: 'pre' }, ls.data?.next_plan || t('home.no_plan'))),
+        recentCard),
       h('div', { class: 'home-side' },
         h('div', { class: 'stats' },
           stat(ls.data?.lesson_count, t('home.stat.lessons')),
@@ -583,13 +593,26 @@ async function renderKarte() {
   const empty = () => h('p', { class: 'muted' }, t('common.none'));
 
   if (S.karteTab === 'overview') {
-    const [ls, sk, vocab] = await Promise.all([
+    const [ls, sk, vocab, rv, lsn, gram] = await Promise.all([
       sb.from('learning_state').select('*').eq('language', lang).maybeSingle(),
       sb.from('skills').select('*').eq('language', lang).order('skill'),
-      sb.from('vocabulary').select('correct_count,wrong_count').eq('language', lang),
+      sb.from('vocabulary').select('correct_count,wrong_count,mastery').eq('language', lang),
+      sb.from('reviews').select('lesson_id,quality').eq('language', lang).order('reviewed_at', { ascending: false }).limit(2000),
+      sb.from('lessons').select('id,started_at').eq('language', lang).order('started_at', { ascending: false }).limit(60),
+      sb.from('grammar').select('mastery').eq('language', lang),
     ]);
+    const stats = lessonStats(rv.data, lsn.data, 12);
+    const dist = masteryDistribution([...(vocab.data || []), ...(gram.data || [])]);
+    const day = (iso) => new Date(iso).toLocaleDateString(undefined, { month: 'numeric', day: 'numeric' });
+    const chartCard = h('section', { class: 'card' }, h('h2', {}, t('chart.title')),
+      stats.length ? [
+        h('h3', {}, t('chart.avg_quality')), lineChart(stats.map((x) => ({ label: day(x.date), value: x.avgQuality })), { max: 5, label: t('chart.avg_quality') }),
+        h('h3', {}, t('chart.accuracy')), barChart(stats.map((x) => ({ label: day(x.date), value: x.accuracy })), { max: 1, label: t('chart.accuracy') }),
+      ] : h('p', { class: 'muted' }, t('chart.empty')),
+      dist.some((n) => n > 0) && [h('h3', {}, t('chart.distribution')),
+        barChart(dist.map((n, i) => ({ label: t('chart.level', { n: i }), value: n, text: String(n) })), { max: Math.max(1, ...dist), label: t('chart.distribution'), colorVar: '--brand' })]);
     const c = (vocab.data || []).reduce((a, v) => a + v.correct_count, 0), w = (vocab.data || []).reduce((a, v) => a + v.wrong_count, 0);
-    body.append(
+    body.append(chartCard,
       h('section', { class: 'card' }, h('h2', {}, t('karte.profile_summary')), h('p', { class: 'pre' }, p.profile_summary || t('common.none'))),
       h('section', { class: 'card' }, h('h2', {}, t('karte.last_summary')), h('p', { class: 'pre' }, ls.data?.last_summary || t('common.none')),
         h('h3', {}, t('home.next_plan')), h('p', { class: 'pre' }, ls.data?.next_plan || t('common.none')),
