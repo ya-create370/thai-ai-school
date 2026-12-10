@@ -1,23 +1,103 @@
 # 個人専属AIタイ語スクール（MVP / Phase 1）
 
-学習状態をSupabaseに保存し、授業ごとに更新して次回へ引き継ぐ、個人用のAI語学スクール。
-設計ルールは [CLAUDE.md](CLAUDE.md) を参照。
+学習状態をSupabaseに保存し、授業ごとに更新して次回へ引き継ぐ、個人用のAI語学スクール（iPhone＋PC、PWA）。
+設計ルールは [CLAUDE.md](CLAUDE.md)、受入テストの状況は [docs/acceptance.md](docs/acceptance.md)。
 
-## 構成
-- `web/` … PWA（ビルド工程なし）
-- `supabase/migrations/` … DBスキーマ・RLS・保存関数
-- `supabase/functions/` … Edge Functions（`lesson-start` / `lesson-chat` / `lesson-end`）。AIキーはここだけ
-- `prompts/` … AI教師の指示文とJSONスキーマ
-- `tests/` … テスト
+## 仕組み（要点）
+- **DBが正本**：学習状態はすべてSupabase（PostgreSQL、全テーブルRLS）。AIの会話記憶に頼らない
+- **AIは教える、コードは数える**：復習日・習得度は `supabase/functions/_shared/srs.ts`（SM-2）が計算
+- **AIの出力はJSONで受け取り、検証してから保存**（`prompts/lesson-end-schema.json`）
+- **予算ガード**：呼び出し前に当月累計を確認し、上限で停止。70%・90%で画面に警告。短時間の連続呼び出しは一時停止
+- AIキーは Edge Function のシークレットだけ。ブラウザに出るのは Supabase の URL と anon キーのみ
+
+```
+web/                PWA（ビルド工程なし）  config.js に URL と anon キーを書く
+web/i18n/ja.json    画面の文言
+supabase/migrations DBスキーマ・RLS・保存関数
+supabase/functions  lesson-start / lesson-chat / lesson-end ＋ _shared/
+prompts/            AI教師の指示文（common.md, teacher.th.md, lesson-end.md）・JSONスキーマ・languages.json
+tests/              テスト
+```
 
 ## 開発用コマンド
 ```bash
 npm install          # 開発用依存（PGliteのみ）
-npm test             # ユニットテスト
-npm run test:rls     # RLSテスト（ローカルの代替Postgres）
-npm run sync         # prompts/ をEdge Function用に同期
+npm test             # ユニット／結合テスト一式（RLS・保存関数・予算・JSON検証・i18n・秘密情報スキャン）
+npm run test:rls     # RLSテストだけ（ローカルの代替Postgres）
+npm run sync         # prompts/ を Edge Function 用に同期（prompts を変えたら必ず実行）
 npm run scan         # 秘密情報の混入チェック
 ```
 
-## セットアップ手順・手作業
-（ステップ5で完成版を記載）
+---
+
+## セットアップ手順（あなたの手作業）
+
+> 値（キー・パスワード）はチャットに貼らないでください。入力するのは、自分のMacのターミナルかブラウザの画面だけです。
+
+### 1. Supabase を用意する
+1. https://supabase.com でアカウントを作り、新しいプロジェクトを作る（無料プラン。リージョンは Southeast Asia (Singapore) が近い）
+2. Project Settings → API で **Project URL** と **anon public キー**を確認する（`service_role` キーは使わない・どこにも書かない）
+3. `web/config.js` の `SUPABASE_URL` と `SUPABASE_ANON_KEY` に、1の2つを自分のエディタで書き込む（この2つは公開されても問題ない値）
+
+### 2. DB（マイグレーション）を適用する
+ターミナルで、このフォルダを開いて実行（途中でDBパスワードを聞かれたら、ターミナルに直接入力）：
+```bash
+npx supabase login
+npx supabase init            # supabase/config.toml が無い場合だけ。聞かれたら IDE設定などは No でよい
+npx supabase link --project-ref <プロジェクトのRef>   # Ref は Project Settings → General
+npx supabase db push
+```
+適用後、**RLSテスト**を本番ではなく確認用として実行する場合は、SQL Editor に [tests/rls.test.sql](tests/rls.test.sql) を貼って実行し、最後に `RLS TESTS PASSED` が出ればOK（全体がロールバックされるのでデータは残らない）。
+
+### 3. Gemini の APIキーを登録する
+1. Google AI Studio（https://aistudio.google.com）でAPIキーを作る。無料枠の上限とデータの取り扱い規約を確認する
+2. `.env` ファイルを作り（`.env.example` をコピー）、自分のエディタで `GEMINI_API_KEY=` の右側にキーを書く。`ALLOWED_ORIGIN=` には公開先のオリジン（例 `https://<ユーザー名>.github.io`）を書く
+3. シークレットに登録する：
+   ```bash
+   npx supabase secrets set --env-file .env
+   ```
+   （`.env` は `.gitignore` 済み。Gitには入らない）
+
+### 4. Edge Functions をデプロイする
+```bash
+npx supabase functions deploy lesson-start
+npx supabase functions deploy lesson-chat
+npx supabase functions deploy lesson-end
+```
+Docker が無くて失敗する場合は、各コマンドに `--use-api` を付ける。
+
+### 5. 認証の設定
+Supabase の Authentication で：
+- **URL Configuration** の Site URL を公開URL（手順6で決まる）にする
+- 個人利用なら **Providers → Email → Confirm email** をオフにすると、確認メールなしでログインできる（オンのままならメールのリンクを開く）
+- **自分のアカウントを作ったあとは、Sign In / Providers の「Allow new users to sign up」をオフにする**（他人がサインアップしてAI利用料を使うのを防ぐ。奥様のアカウントは、その時にまたオンにする）
+
+### 6. 公開する（GitHub Pages）
+1. GitHub に空のリポジトリを作り、このフォルダをpushする：
+   ```bash
+   git remote add origin <リポジトリのURL>
+   git push -u origin main
+   ```
+2. リポジトリの Settings → Pages → Source を **GitHub Actions** にする（`.github/workflows/pages.yml` が `web/` を公開する）
+3. 公開URLを iPhone の Safari で開き、共有ボタン → **ホーム画面に追加**
+   - 注意：GitHub の無料プランでは、Pages は**公開リポジトリ**のみ。このリポジトリに秘密情報は入っていない（`npm run scan` で確認可）ので公開でも問題ないが、非公開にしたい場合は Cloudflare Pages（ビルド出力ディレクトリ `web`、ビルドコマンドなし）を使う
+4. 手順5の Site URL と、手順3の `ALLOWED_ORIGIN` を、この公開URLに合わせる（変えたら `npx supabase secrets set --env-file .env` をやり直す）
+
+### 7. 予算の保険（推奨）
+- Google Cloud 側でも請求の予算アラートを設定する（通知のみで自動停止ではない。アプリ側の月額上限が本体の防御）
+- 月額上限は初期値3000円。アプリの「設定」から変更できる。既定値は `supabase/functions/_shared/config.ts` の `MONTHLY_BUDGET_JPY` と `web/config.js` の `MONTHLY_BUDGET_JPY_DEFAULT`（表示用）に同じ値を置く
+
+---
+
+## よく調整する場所
+| 変えたいこと | 場所 |
+|---|---|
+| AIのモデル・提供元、単価、月額上限、ターン数、出力トークン上限 | `supabase/functions/_shared/config.ts` |
+| AI教師の振る舞い | `prompts/*.md`（変更後に `npm run sync` → 再デプロイ） |
+| 画面の文言 | `web/i18n/ja.json` |
+| 読みの表示の種類 | `web/config.js` の `READING_MODES` と `web/i18n/ja.json` |
+
+## 将来の拡張（MVPでは作らない）
+- 学習言語の追加：`prompts/teacher.<対象言語>-for-<母語>.md` を追加し、`prompts/languages.json` に言語名を足す（例：タイ語話者向け日本語教師は `teacher.ja-for-th.md`）。DBは `language` / `native_language` の値で切り替わる
+- UI言語の追加：`web/i18n/th.json` を追加し、`web/config.js` の `UI_LANGUAGE` を切り替える
+- 音声・画像・グラフ・課金・管理画面は未対応
