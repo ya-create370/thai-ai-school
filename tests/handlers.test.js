@@ -198,3 +198,9 @@ test('end: 終了済みの授業を再度終了しても二重保存しない', 
 test('formatLessonContext: 空なら初回扱い', () => {
   assert.ok(formatLessonContext({ vocabulary: [], grammar: [], letters: [], mistakes: [], next_plan: '', last_summary: '' }).includes('初回'));
 });
+
+test('chat: AI提供元の429/503は ai_rate_limited（待てば直る）として返す', async () => {
+  const { deps } = makeEnv({ lesson: activeLesson(), aiTexts: [new AiError('ai_http_429', 429)] });
+  const r = await lessonChat(deps, { lesson_id: 'L1', message: 'hi' });
+  assert.equal(r.status, 503); assert.equal(r.body.error, 'ai_rate_limited');
+});

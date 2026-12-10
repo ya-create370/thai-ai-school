@@ -68,6 +68,9 @@ async function callAndLog(d: Deps, fn: string, lessonId: string | null, req: Par
 }
 
 const aiFail = (e: unknown): Reply => {
+  if (e instanceof AiError && (e.httpStatus === 429 || e.httpStatus === 503)) {
+    return reply(503, { error: 'ai_rate_limited', detail: e.message });   // AI提供元の混雑・回数上限。少し待てば直る
+  }
   const code = e instanceof AiError ? e.message : 'ai_unavailable';
   return reply(502, { error: 'ai_unavailable', detail: code });
 };

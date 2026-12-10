@@ -30,18 +30,23 @@ export const callModel: CallModel = async (req) => {
     },
   };
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${CONFIG.AI.model}:generateContent`;
-  let res: Response;
-  try {
-    res = await fetch(url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(CONFIG.AI.timeoutMs),
-    });
-  } catch (_e) {
-    throw new AiError('ai_unreachable');
+  let res: Response | undefined;
+  // 混雑・回数上限（429/503）のときは少し待って1回だけやり直す
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      res = await fetch(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(CONFIG.AI.timeoutMs),
+      });
+    } catch (_e) {
+      throw new AiError('ai_unreachable');
+    }
+    if (res.ok || (res.status !== 429 && res.status !== 503) || attempt === 1) break;
+    await new Promise((r) => setTimeout(r, 2500));
   }
-  if (!res.ok) throw new AiError(`ai_http_${res.status}`, res.status);   // 本文はログに出さない
+  if (!res || !res.ok) throw new AiError(`ai_http_${res?.status ?? 0}`, res?.status);   // 本文はログに出さない
   const data = await res.json();
   const text = (data?.candidates?.[0]?.content?.parts ?? []).map((p: { text?: string }) => p.text ?? '').join('');
   const u = data?.usageMetadata ?? {};

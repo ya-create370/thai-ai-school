@@ -292,7 +292,7 @@ function renderLesson() {
     if (!r.ok) {
       mine.remove();                       // 送れなかった発話は入力欄に残す（消さない）
       err.textContent = r.body?.error === 'turn_limit_reached' ? t('lesson.turn_limit') : errText(r.body);
-      V.hands = false;                      // エラー時は自動ループを止める
+      V.hands = false;                      // エラー時は自動ループを止める（会話モードを手動で入れ直す）
       return;
     }
     input.value = ''; store.del(draftKey);
