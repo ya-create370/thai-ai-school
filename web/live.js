@@ -8,18 +8,34 @@ const OUT_RATE = 24000;
 
 export const canLive = () => !!(navigator.mediaDevices?.getUserMedia && (window.AudioContext || window.webkitAudioContext) && window.WebSocket);
 
+const isMobile = () => /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform));
+const MIC_GAIN = 2.5;   // スマホのマイクは入力が小さいので持ち上げる（クリップは floatToPcm16 が抑える）
+
 /**
- * 音声会話を始める。ユーザーのタップの中で呼ぶこと（iPhoneの音声再生・マイクの制約）。
- * handlers: onState(state) 'connecting'|'listening'|'speaking'、onTurn({user, model, input, output})、onUser(text)、onModel(text)、onClose(reason)
+ * タップの直後（通信を待つ前）に呼ぶ。iPhoneは、ユーザー操作の中で音声を準備しないと音が出ない・遅れるため。
+ * 戻り値を startLive に渡す。
  */
-export async function startLive({ token, model, bargeIn = false }, handlers) {
+export function prepareLive() {
   const AC = window.AudioContext || window.webkitAudioContext;
   const ctx = new AC();
+  ctx.resume?.();
+  try { const b = ctx.createBuffer(1, 1, 24000); const s = ctx.createBufferSource(); s.buffer = b; s.connect(ctx.destination); s.start(0); } catch { /* 無音の再生に失敗しても続ける */ }
+  const mobile = isMobile();
+  const streamPromise = navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: !mobile, autoGainControl: true } });
+  streamPromise.catch(() => {});
+  return { ctx, streamPromise };
+}
+
+/**
+ * 音声会話を始める。prepareLive() の結果を渡す。
+ * handlers: onState(state)、onTurn({user, model, input, output})、onUser(text)、onModel(text)、onLevel(0〜1)、onLatency(ms)、onClose(reason)
+ */
+export async function startLive({ token, model, bargeIn = false, prepared }, handlers) {
+  const { ctx, streamPromise } = prepared;
   await ctx.resume?.();
   let stream;
-  try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-  } catch (e) { ctx.close(); throw Object.assign(new Error('mic_denied'), { cause: e }); }
+  try { stream = await streamPromise; } catch (e) { ctx.close(); throw Object.assign(new Error('mic_denied'), { cause: e }); }
+  ctx.onstatechange = () => { if (ctx.state === 'suspended' || ctx.state === 'interrupted') ctx.resume?.(); };
 
   const ws = new WebSocket(`${WS_BASE}?access_token=${encodeURIComponent(token)}`);
   let closed = false, ready = false;
@@ -50,10 +66,14 @@ export async function startLive({ token, model, bargeIn = false }, handlers) {
   src.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
   proc.onaudioprocess = (e) => {
     if (!ready || closed || ws.readyState !== 1) return;
+    const raw = e.inputBuffer.getChannelData(0); let sum = 0;
+    for (let i = 0; i < raw.length; i += 8) sum += raw[i] * raw[i];
+    const rms = Math.sqrt(sum / (raw.length / 8));
+    handlers.onLevel?.(Math.min(1, rms * MIC_GAIN * 6));
     if (!bargeIn && isPlaying()) return;
-    const d0 = e.inputBuffer.getChannelData(0); let sum = 0; for (let i = 0; i < d0.length; i += 8) sum += d0[i] * d0[i];
-    if (Math.sqrt(sum / (d0.length / 8)) > 0.02) { lastVoiceAt = Date.now(); awaiting = true; }   // 最後に声が出た時刻（遅れの計測用）
-    const pcm = floatToPcm16(downsample(new Float32Array(e.inputBuffer.getChannelData(0)), ctx.sampleRate, IN_RATE));
+    if (rms * MIC_GAIN > 0.02) { lastVoiceAt = Date.now(); awaiting = true; }   // 最後に声が出た時刻（遅れの計測用）
+    const x = new Float32Array(raw.length); for (let i = 0; i < raw.length; i++) x[i] = raw[i] * MIC_GAIN;
+    const pcm = floatToPcm16(downsample(x, ctx.sampleRate, IN_RATE));
     ws.send(JSON.stringify({ realtimeInput: { audio: { data: bytesToB64(pcm), mimeType: `audio/pcm;rate=${IN_RATE}` } } }));
   };
 

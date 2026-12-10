@@ -1,6 +1,6 @@
 // 個人専属AIタイ語スクール PWA（ビルド工程なし）。画面の文言はすべて i18n/*.json から読む。
 import { chunkForTts, cleanForSpeech, splitByScript, toPlayable } from './speech.js';
-import { canLive, startLive } from './live.js';
+import { canLive, prepareLive, startLive } from './live.js';
 import { canRecord, closeMic, openMic, recordUtterance } from './recorder.js';
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
 
@@ -408,6 +408,7 @@ function renderLesson() {
   // ---------- リアルタイム音声会話（Gemini Live） ----------
   const liveBtn = h('button', { type: 'button', class: 'primary live-btn' }, t('live.start'));
   const liveStatus = h('p', { class: 'muted live-status', role: 'status' });
+  const meter = h('span', { class: 'mic-meter', 'aria-label': t('live.mic_level') });
   const bargeBtn = h('button', { type: 'button', class: 'chip-btn', 'aria-pressed': String(!!store.get('v_barge')) }, t('live.barge'));
   bargeBtn.addEventListener('click', () => { const v = !store.get('v_barge'); store.set('v_barge', v); bargeBtn.setAttribute('aria-pressed', String(v)); });
   let live = null, pendingLog = [], logging = false, lastLag = '';
@@ -444,12 +445,14 @@ function renderLesson() {
   liveBtn.addEventListener('click', async () => {
     if (live) { endLive(); return; }
     unlockSpeech(); stopSpeaking(); stopListening(); closeMic(); V.hands = false; err.textContent = '';
+    const prepared = prepareLive();                 // タップの直後に音声とマイクを準備（iPhone対策。通信を待たない）
     liveBtn.disabled = true; liveStatus.textContent = t('live.connecting');
     const r = await callFn('lesson-live-token', { lesson_id: L.id });
-    if (!r.ok) { liveBtn.disabled = false; liveStatus.textContent = ''; err.textContent = r.body?.error === 'budget_exceeded' ? t('budget.exceeded') : errText(r.body); return; }
+    if (!r.ok) { try { prepared.ctx.close(); prepared.streamPromise.then((st) => st.getTracks().forEach((x) => x.stop())).catch(() => {}); } catch { /* 停止済み */ } liveBtn.disabled = false; liveStatus.textContent = ''; err.textContent = r.body?.error === 'budget_exceeded' ? t('budget.exceeded') : errText(r.body); return; }
     const started = Date.now();
     try {
-      live = await startLive({ token: r.body.token, model: r.body.model, bargeIn: !!store.get('v_barge') }, {
+      live = await startLive({ token: r.body.token, model: r.body.model, bargeIn: !!store.get('v_barge'), prepared }, {
+        onLevel: (v) => { meter.textContent = '▮'.repeat(Math.round(v * 8)).padEnd(8, '▯'); },
         onState: (st) => { liveStatus.textContent = t(`live.${st}`) + (lastLag ? ` ${t('live.lag', { s: lastLag })}` : ''); },
         onLatency: (ms) => { lastLag = (ms / 1000).toFixed(1); },
         onUser: (text) => ensureBubble('user', text),
@@ -481,7 +484,7 @@ function renderLesson() {
       h('button', { class: 'ghost', onclick: () => confirm(t('lesson.end_confirm')) && (endLive(), endLesson(L.id)) }, t('lesson.end'))),
     h('main', { class: 'lesson' }, banner, log),
     (form.onsubmit = send, form.append(err,
-      ...(canLive() ? [h('div', { class: 'live-bar' }, liveBtn, bargeBtn, liveStatus)] : []),
+      ...(canLive() ? [h('div', { class: 'live-bar' }, liveBtn, bargeBtn, meter, liveStatus)] : []),
       h('details', { class: 'voice-settings' }, h('summary', {}, t('voice.settings')), h('div', { class: 'voice-bar' }, langBtn, toggle('autoRead', 'v_autoread', t('voice.autoread')), toggle('cloud', 'v_cloud', t('voice.cloud')), toggle('cloudListen', 'v_cloudlisten', t('voice.cloud_listen')), toggle('hands', 'v_hands', t('voice.hands')))),
       h('div', { class: 'row' }, micBtn, input, sendBtn)), form));
   scroll();

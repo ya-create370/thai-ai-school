@@ -78,3 +78,5 @@ label { display: block; margin: 8px 0; font-size: 14px; color: var(--muted); } l
 .composer.live-on .row, .composer.live-on .voice-settings { display: none; }   /* 音声会話中は入力欄を隠す */
 .composer .live-bar { margin-bottom: 4px; }
 main.lesson { padding-bottom: 150px; }
+
+.mic-meter { font-family: monospace; font-size: 12px; letter-spacing: 1px; color: #2a5; }
