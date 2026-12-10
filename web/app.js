@@ -437,7 +437,7 @@ function renderLesson() {
     else { err.textContent = t('live.save_failed'); }
   }
   function endLive(reason) {
-    live?.stop(); live = null; liveBtn.textContent = t('live.start'); liveBtn.classList.remove('on');
+    live?.stop(); live = null; liveBtn.textContent = t('live.start'); liveBtn.classList.remove('on'); form.classList.remove('live-on');
     liveStatus.textContent = reason === 'time' ? t('live.time_up') : ''; liveUserBubble = liveModelBubble = null;
     stopListening(); flushLiveLog();
   }
@@ -461,13 +461,13 @@ function renderLesson() {
           pendingLog.push(turn); flushLiveLog();
         },
         onClose: (reason) => {
-          const wasLive = !!live; live = null; liveBtn.textContent = t('live.start'); liveBtn.classList.remove('on'); liveBtn.disabled = false;
+          const wasLive = !!live; live = null; liveBtn.textContent = t('live.start'); liveBtn.classList.remove('on'); form.classList.remove('live-on'); liveBtn.disabled = false;
           if (String(reason).startsWith('connect_failed')) liveStatus.textContent = t('live.connect_failed');
           else if (wasLive && reason !== 'user') liveStatus.textContent = Date.now() - started > (r.body.max_seconds - 15) * 1000 ? t('live.time_up') : t('live.connect_failed');
           flushLiveLog();
         },
       });
-      liveBtn.textContent = t('live.stop'); liveBtn.classList.add('on');
+      liveBtn.textContent = t('live.stop'); liveBtn.classList.add('on'); form.classList.add('live-on'); scroll();
     } catch (e) {
       live = null; liveStatus.textContent = '';
       err.textContent = e?.message === 'mic_denied' ? t('live.mic_denied') : t('live.connect_failed');
@@ -482,7 +482,7 @@ function renderLesson() {
     h('main', { class: 'lesson' }, banner, log),
     (form.onsubmit = send, form.append(err,
       ...(canLive() ? [h('div', { class: 'live-bar' }, liveBtn, bargeBtn, liveStatus)] : []),
-      h('div', { class: 'voice-bar' }, langBtn, toggle('autoRead', 'v_autoread', t('voice.autoread')), toggle('cloud', 'v_cloud', t('voice.cloud')), toggle('cloudListen', 'v_cloudlisten', t('voice.cloud_listen')), toggle('hands', 'v_hands', t('voice.hands'))),
+      h('details', { class: 'voice-settings' }, h('summary', {}, t('voice.settings')), h('div', { class: 'voice-bar' }, langBtn, toggle('autoRead', 'v_autoread', t('voice.autoread')), toggle('cloud', 'v_cloud', t('voice.cloud')), toggle('cloudListen', 'v_cloudlisten', t('voice.cloud_listen')), toggle('hands', 'v_hands', t('voice.hands')))),
       h('div', { class: 'row' }, micBtn, input, sendBtn)), form));
   scroll();
   if (L.turns === 0 && L.messages.length === 1 && V.autoRead) readReply(L.messages[0].text);   // 開始直後の先生の第一声

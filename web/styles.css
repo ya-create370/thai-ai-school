@@ -70,3 +70,11 @@ label { display: block; margin: 8px 0; font-size: 14px; color: var(--muted); } l
 .live-btn { min-height: 44px; flex: 1 1 100%; }
 .live-btn.on { background: #b3261e; border-color: #b3261e; }
 .live-status { margin: 0; font-size: 13px; }
+
+/* 操作部分を小さくして、会話が見えるようにする */
+.voice-settings { max-width: 640px; margin: 0 auto 6px; }
+.voice-settings > summary { cursor: pointer; font-size: 13px; color: var(--muted, #667); padding: 2px 0; }
+.live-btn { min-height: 40px; flex: 1 1 auto; }
+.composer.live-on .row, .composer.live-on .voice-settings { display: none; }   /* 音声会話中は入力欄を隠す */
+.composer .live-bar { margin-bottom: 4px; }
+main.lesson { padding-bottom: 150px; }
