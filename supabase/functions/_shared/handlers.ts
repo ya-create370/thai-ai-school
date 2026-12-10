@@ -43,27 +43,25 @@ export interface Reply { status: number; body: AnyRec }
 const reply = (status: number, body: AnyRec): Reply => ({ status, body });
 
 // ---------- 共通: 予算・異常検知 ----------
-async function gate(d: Deps, profile: Profile): Promise<{ block?: Reply; budget: BudgetStatus }> {
+async function gate(d: Deps, profile: Profile): Promise<{ block?: Reply; budget: BudgetStatus }> {   // 当月累計と直近の呼び出し数は並列で取得する
   const limit = profile.monthly_budget_jpy ?? CONFIG.MONTHLY_BUDGET_JPY;
   const today = todayIn(CONFIG.TIMEZONE, d.now());
-  const used = await d.repo.usageSince(monthStartIso(today));
+  const [used, recent] = await Promise.all([d.repo.usageSince(monthStartIso(today)), d.repo.recentCalls(CONFIG.RATE_LIMIT.WINDOW_SECONDS)]);
   const budget = budgetStatus(used, limit);
   if (budget.level === 'exceeded') return { budget, block: reply(402, { error: 'budget_exceeded', budget }) };
-  const recent = await d.repo.recentCalls(CONFIG.RATE_LIMIT.WINDOW_SECONDS);
   if (isRateLimited(recent)) {
     return { budget, block: reply(429, { error: 'rate_limited', retry_after_seconds: CONFIG.RATE_LIMIT.WINDOW_SECONDS, budget }) };
   }
   return { budget };
 }
 
-async function callAndLog(d: Deps, fn: string, lessonId: string | null, req: Parameters<CallModel>[0], profile: Profile) {
+async function callAndLog(d: Deps, fn: string, lessonId: string | null, req: Parameters<CallModel>[0], profile: Profile, usedBefore: number) {
   const res = await d.callModel(req);
   const usage: Usage = { inputTokens: res.inputTokens, outputTokens: res.outputTokens,
     costJpy: estimateCostJpy(res.inputTokens, res.outputTokens) };
   await d.repo.logUsage({ lessonId, fn, model: d.modelName, usage, status: 'ok' });
-  const today = todayIn(CONFIG.TIMEZONE, d.now());
-  const used = await d.repo.usageSince(monthStartIso(today));
-  const budget = budgetStatus(used, profile.monthly_budget_jpy ?? CONFIG.MONTHLY_BUDGET_JPY);
+  // 累計は呼び出し前の値＋今回分で計算する（DBへの再問い合わせを省いて速くする）
+  const budget = budgetStatus(usedBefore + usage.costJpy, profile.monthly_budget_jpy ?? CONFIG.MONTHLY_BUDGET_JPY);
   return { text: res.text, usage, budget };
 }
 
@@ -91,7 +89,7 @@ export function formatLessonContext(raw: Partial<StartContext>): string {
 // ---------- lesson-start ----------
 export async function lessonStart(d: Deps): Promise<Reply> {
   const profile = await d.repo.getProfile();
-  const { block, budget } = await gate(d, profile);
+  const { block, budget: gateBudget } = await gate(d, profile);
   if (block) return block;
 
   const today = todayIn(CONFIG.TIMEZONE, d.now());
@@ -103,7 +101,7 @@ export async function lessonStart(d: Deps): Promise<Reply> {
   try {
     out = await callAndLog(d, 'lesson-start', null, {
       system, messages: [{ role: 'user', text: startInstruction() }],
-      maxOutputTokens: CONFIG.LIMITS.MAX_OUTPUT_TOKENS_START }, profile);
+      maxOutputTokens: CONFIG.LIMITS.MAX_OUTPUT_TOKENS_START }, profile, gateBudget.used_jpy);
   } catch (e) { return aiFail(e); }
 
   const lessonId = await d.repo.createLesson({ language: profile.target_language, context: ctx as unknown as AnyRec });
@@ -119,13 +117,11 @@ export async function lessonChat(d: Deps, body: AnyRec): Promise<Reply> {
   if (!body?.lesson_id || !message) return reply(400, { error: 'bad_request' });
   if ([...message].length > CONFIG.LIMITS.MAX_USER_MESSAGE_CHARS) return reply(400, { error: 'message_too_long', max: CONFIG.LIMITS.MAX_USER_MESSAGE_CHARS });
 
-  const lesson = await d.repo.getLesson(String(body.lesson_id));
+  const [lesson, profile] = await Promise.all([d.repo.getLesson(String(body.lesson_id)), d.repo.getProfile()]);
   if (!lesson) return reply(404, { error: 'lesson_not_found' });
   if (lesson.status !== 'active') return reply(409, { error: 'lesson_not_active' });
   if (lesson.turn_count >= CONFIG.LIMITS.MAX_TURNS_PER_LESSON) return reply(409, { error: 'turn_limit_reached', max: CONFIG.LIMITS.MAX_TURNS_PER_LESSON });
-
-  const profile = await d.repo.getProfile();
-  const { block } = await gate(d, profile);
+  const { block, budget: gateBudget } = await gate(d, profile);
   if (block) return block;
 
   const history = lesson.transcript.slice(-CONFIG.LIMITS.MAX_CONTEXT_MESSAGES)
@@ -138,7 +134,7 @@ export async function lessonChat(d: Deps, body: AnyRec): Promise<Reply> {
 
   let out;
   try {
-    out = await callAndLog(d, 'lesson-chat', lesson.id, { system, messages, maxOutputTokens: CONFIG.LIMITS.MAX_OUTPUT_TOKENS_CHAT }, profile);
+    out = await callAndLog(d, 'lesson-chat', lesson.id, { system, messages, maxOutputTokens: CONFIG.LIMITS.MAX_OUTPUT_TOKENS_CHAT }, profile, gateBudget.used_jpy);
   } catch (e) { return aiFail(e); }
 
   const turn = await d.repo.appendTurn(lesson.id, { userText: message, modelText: out.text, usage: out.usage, at: d.now().toISOString() });
@@ -177,6 +173,7 @@ export async function lessonEnd(d: Deps, body: AnyRec): Promise<Reply> {
   // 2) なければAIに生成させ、検証する
   if (!ai) {
     const { block, budget } = await gate(d, profile);
+    let usedNow = budget.used_jpy;
     if (block) {
       // 予算超過: AIは呼ばず、授業記録だけ保存して閉じる（保存は継続できる）
       if (block.status === 402) return await saveUnsummarized('budget_exceeded', budget);
@@ -190,7 +187,8 @@ export async function lessonEnd(d: Deps, body: AnyRec): Promise<Reply> {
       try {
         out = await callAndLog(d, 'lesson-end', lesson.id, {
           system: prompt, messages: [{ role: 'user', text: '上記の指示どおりJSONのみを出力してください。' }],
-          maxOutputTokens: CONFIG.LIMITS.MAX_OUTPUT_TOKENS_END, json: true }, profile);
+          maxOutputTokens: CONFIG.LIMITS.MAX_OUTPUT_TOKENS_END, json: true }, profile, usedNow);
+        usedNow += out.usage.costJpy;
       } catch (e) { return aiFail(e); }
       await d.repo.addLessonUsage(lesson.id, out.usage);
       const parsed = parseJsonLoose(out.text);

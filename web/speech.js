@@ -97,7 +97,7 @@ export function bytesToB64(bytes) {
  * 話し終わりの検知（無音で確定）。chunkごとの音量(RMS)を feed に渡す。
  * 戻り値の state: 'waiting'（まだ話していない）| 'speaking' | 'end'（話し終わり）| 'timeout'（何も話されなかった）
  */
-export function makeVad({ chunkSec, calibrateSec = 0.3, minThreshold = 0.012, silenceSec = 0.9, maxSpeechSec = 25, maxWaitSec = 10, minSpeechSec = 0.25 }) {
+export function makeVad({ chunkSec, calibrateSec = 0.3, minThreshold = 0.012, silenceSec = 0.8, maxSpeechSec = 25, maxWaitSec = 10, minSpeechSec = 0.25 }) {
   let elapsed = 0, baseSum = 0, baseN = 0, threshold = minThreshold, speaking = false, speech = 0, silence = 0, spoke = 0;
   return {
     get speaking() { return speaking; },

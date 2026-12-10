@@ -1,5 +1,5 @@
 // アプリ本体（HTML/CSS/JS）だけをキャッシュする。API・認証・AIの通信は一切キャッシュしない。
-const CACHE = 'thai-school-v4';
+const CACHE = 'thai-school-v5';
 const SHELL = ['./', 'index.html', 'app.js', 'speech.js', 'recorder.js', 'config.js', 'styles.css', 'manifest.json', 'i18n/ja.json'];
 
 self.addEventListener('install', (e) => {

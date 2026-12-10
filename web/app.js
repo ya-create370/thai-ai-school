@@ -164,7 +164,7 @@ const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 const V = {
   rec: null, listening: false, speakTarget: false, langManual: false,   // 既定は母語で聞き取る
   autoRead: store.get('v_autoread') ?? true, hands: store.get('v_hands') ?? false,
-  cloud: store.get('v_cloud') ?? true, warnedFallback: false,
+  cloud: store.get('v_cloud') ?? false,   // 既定は端末の声（即時）。AIの声は生成に数秒かかる warnedFallback: false,
   cloudListen: store.get('v_cloudlisten') ?? true, cloudRec: null,
 };
 const player = new Audio();
@@ -312,7 +312,7 @@ function renderLesson() {
     const r = new SR(); V.rec = r;
     r.lang = recLang(); r.interimResults = true; r.continuous = true;   // 息継ぎで途中終了しない
     let lastText = '', silenceTimer = null, restart = false;
-    const SILENCE_MS = 1500;                                           // 話し終えてからの無音で確定
+    const SILENCE_MS = 1200;                                           // 話し終えてからの無音で確定
     r.onresult = (ev) => {
       let txt = ''; for (const res of ev.results) txt += res[0].transcript;
       lastText = txt; retries = 0;

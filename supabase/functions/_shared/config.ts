@@ -4,7 +4,8 @@
 export const CONFIG = {
   AI: {
     provider: 'gemini',
-    model: 'gemini-2.5-flash-lite',       // 2.5-flash は新規ユーザー提供終了。差し替え可能（3.5-flash は思考トークンの扱いの調整が必要）
+    model: 'gemini-3.1-flash-lite',       // 2.5-flash は新規提供終了、2.5-flash-lite は遅延が大きかった（実測11秒）。差し替え可能
+    thinkingBudget: null as number | null, // 3.x系は thinkingBudget:0 を受け付けない。2.5系で思考を止めたいときだけ 0 を指定
     timeoutMs: 45_000,
     temperature: 0.6,
   },

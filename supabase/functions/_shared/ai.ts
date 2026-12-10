@@ -46,7 +46,7 @@ export const callModel: CallModel = async (req) => {
     generationConfig: {
       maxOutputTokens: req.maxOutputTokens,
       temperature: CONFIG.AI.temperature,
-      thinkingConfig: { thinkingBudget: 0 },
+      ...(CONFIG.AI.thinkingBudget !== null ? { thinkingConfig: { thinkingBudget: CONFIG.AI.thinkingBudget } } : {}),
       ...(req.json ? { responseMimeType: 'application/json' } : {}),
     },
   };
@@ -86,7 +86,7 @@ export type CallTranscribe = (a: { audioBase64: string; mime: string; prompt: st
 export const callTranscribe: CallTranscribe = async ({ audioBase64, mime, prompt }) => {
   const body = {
     contents: [{ role: 'user', parts: [{ text: prompt }, { inlineData: { mimeType: mime, data: audioBase64 } }] }],
-    generationConfig: { maxOutputTokens: CONFIG.LIMITS.MAX_OUTPUT_TOKENS_LISTEN, temperature: 0, thinkingConfig: { thinkingBudget: 0 } },
+    generationConfig: { maxOutputTokens: CONFIG.LIMITS.MAX_OUTPUT_TOKENS_LISTEN, temperature: 0 },
   };
   const res = await postGemini(CONFIG.AI.model, body);
   const data = await res.json();

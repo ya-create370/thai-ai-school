@@ -59,9 +59,9 @@ test('VAD: 話して無音が続くと end／何も話さないと timeout／雑
   for (let i = 0; i < 5; i++) s = v.feed(0.001);          // 校正（静か）
   for (let i = 0; i < 10; i++) s = v.feed(0.1);           // 話す
   assert.equal(s, 'speaking');
-  for (let i = 0; i < 8; i++) s = v.feed(0.001);          // 無音 0.8秒
+  for (let i = 0; i < 7; i++) s = v.feed(0.001);          // 無音 0.7秒
   assert.equal(s, 'speaking');
-  s = v.feed(0.001); s = v.feed(0.001);                    // 0.9秒を超える
+  s = v.feed(0.001); s = v.feed(0.001);                    // 0.8秒を超える
   assert.equal(s, 'end');
   v = makeVad({ chunkSec: c, maxWaitSec: 2 }); s = 'waiting';
   for (let i = 0; i < 30; i++) { s = v.feed(0.002); if (s === 'timeout') break; }
