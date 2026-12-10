@@ -103,3 +103,16 @@ Supabase の Authentication で：
 - 学習言語の追加：`prompts/teacher.<対象言語>-for-<母語>.md` を追加し、`prompts/languages.json` に言語名を足す（例：タイ語話者向け日本語教師は `teacher.ja-for-th.md`）。DBは `language` / `native_language` の値で切り替わる
 - UI言語の追加：`web/i18n/th.json` を追加し、`web/config.js` の `UI_LANGUAGE` を切り替える
 - 音声・画像・グラフ・課金・管理画面は未対応
+
+
+## 音声会話（Gemini Live）の関数
+リアルタイム音声会話には、次の2つの関数が必要です（`--remote` を付けてデプロイ）。
+
+```bash
+npx supabase functions deploy lesson-live-token --remote
+npx supabase functions deploy lesson-live-log --remote
+```
+
+- `lesson-live-token`：予算・異常検知を確認し、先生の指示文を固定した一時トークンを発行（有効10分）
+- `lesson-live-log`：会話内容と利用量を保存（ターンごと。失敗時は画面に表示し、次のターンで再送）
+- 授業画面の「音声会話を始める」を押すと、そのまま話しかけられます。スピーカーの音の回り込みを避けるため、先生が話している間はマイクを送りません（イヤホンなら「割り込み可」をオン）

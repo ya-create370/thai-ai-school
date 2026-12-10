@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { lessonStart, lessonChat, lessonEnd, lessonSpeak, lessonListen, formatLessonContext } from '../supabase/functions/_shared/handlers.ts';
+import { lessonStart, lessonChat, lessonEnd, lessonSpeak, lessonListen, lessonLiveToken, lessonLiveLog, formatLessonContext } from '../supabase/functions/_shared/handlers.ts';
 import { CONFIG } from '../supabase/functions/_shared/config.ts';
 import { budgetStatus, estimateCostJpy } from '../supabase/functions/_shared/budget.ts';
 import { AiError } from '../supabase/functions/_shared/ai.ts';
@@ -45,7 +45,9 @@ function makeEnv({ used = 0, recent = 0, profile = {}, lesson = null, aiTexts = 
   calls.tts = ttsCalls;
   calls.transcribe = [];
   const callTranscribe = async (a) => { calls.transcribe.push(a); return { text: 'わかりません', inputTokens: 300, outputTokens: 5 }; };
-  const deps = { repo, callModel, callTts, callTranscribe, now: () => new Date('2026-12-10T05:00:00Z'), modelName: 'test-model' };
+  calls.live = [];
+  const createLiveToken = async (a) => { calls.live.push(a); return { token: 'auth_tokens/fake' }; };
+  const deps = { repo, callModel, callTts, callTranscribe, createLiveToken, now: () => new Date('2026-12-10T05:00:00Z'), modelName: 'test-model' };
   return { deps, calls, state };
 }
 const activeLesson = (over = {}) => ({ id: 'L1', language: 'th', status: 'active', turn_count: 3, context: { mistakes: [{ id: MID }] },
@@ -256,4 +258,51 @@ test('listen: 予算超過 402／異常検知 429／不正な入力 400／長す
 test('listen: AI失敗は 502', async () => {
   const e = makeEnv(); e.deps.callTranscribe = async () => { throw new AiError('ai_http_500', 500); };
   assert.equal((await lessonListen(e.deps, { audio: 'QUJD', mime: 'audio/wav' })).status, 502);
+});
+
+// ---------- lesson-live-token / lesson-live-log ----------
+const liveLesson = () => ({ id: 'L1', language: 'th', status: 'active', turn_count: 2, context: {},
+  transcript: [{ role: 'model', text: 'こんにちは', at: 'x' }, { role: 'user', text: 'はい', at: 'x' }], ai_result: null });
+
+test('live-token: 正常系。トークンと上限を返し、指示文（共通＋教師＋音声ルール＋直近の会話）をトークンに固定する', async () => {
+  const { deps, calls } = makeEnv({ lesson: liveLesson() });
+  const r = await lessonLiveToken(deps, { lesson_id: 'L1' });
+  assert.equal(r.status, 200); assert.equal(r.body.token, 'auth_tokens/fake');
+  assert.equal(r.body.model, CONFIG.LIVE.model); assert.equal(r.body.max_seconds, CONFIG.LIVE.MAX_SESSION_SECONDS);
+  const sys = calls.live[0].system;
+  assert.ok(sys.includes('音声会話モード') && sys.includes('タイ語') && sys.includes('こんにちは'));
+  assert.ok(!sys.includes('{{'), '未置換の変数がない');
+});
+test('live-token: 予算超過 402／異常検知 429／授業なし 404／終了済み 409（トークンは発行しない）', async () => {
+  let e = makeEnv({ lesson: liveLesson(), used: 3000 });
+  assert.equal((await lessonLiveToken(e.deps, { lesson_id: 'L1' })).status, 402);
+  e = makeEnv({ lesson: liveLesson(), recent: 999 });
+  assert.equal((await lessonLiveToken(e.deps, { lesson_id: 'L1' })).status, 429);
+  e = makeEnv({ lesson: null });
+  assert.equal((await lessonLiveToken(e.deps, { lesson_id: 'L1' })).status, 404);
+  e = makeEnv({ lesson: { ...liveLesson(), status: 'completed' } });
+  assert.equal((await lessonLiveToken(e.deps, { lesson_id: 'L1' })).status, 409);
+  assert.equal((await lessonLiveToken(e.deps, {})).status, 400);
+  assert.equal(e.calls.live.length, 0);
+});
+test('live-token: AI側の失敗は 502', async () => {
+  const e = makeEnv({ lesson: liveLesson() }); e.deps.createLiveToken = async () => { throw new AiError('ai_http_500', 500); };
+  assert.equal((await lessonLiveToken(e.deps, { lesson_id: 'L1' })).status, 502);
+});
+test('live-log: 会話を保存し、利用量を live として記録。"undefined" の混入は除く', async () => {
+  const { deps, calls } = makeEnv({ lesson: liveLesson() });
+  const r = await lessonLiveLog(deps, { lesson_id: 'L1', turns: [{ user: 'わかりません', model: 'では undefined 答えは「コップンカー」です' }], input_tokens: 3000, output_tokens: 800 });
+  assert.equal(r.status, 200); assert.equal(r.body.turn_count, 3);
+  assert.equal(calls.usage[0].fn, 'lesson-live'); assert.ok(calls.usage[0].usage.costJpy > 0);
+  const saved = (await deps.repo.getLesson('L1')).transcript.at(-1).text;
+  assert.ok(!saved.includes('undefined') && saved.includes('コップンカー'));
+});
+test('live-log: 不正な数値は丸める／終了済み・存在しない授業は保存しない', async () => {
+  let e = makeEnv({ lesson: liveLesson() });
+  await lessonLiveLog(e.deps, { lesson_id: 'L1', turns: [{ user: 'a', model: 'b' }], input_tokens: 1e12, output_tokens: -5 });
+  assert.equal(e.calls.usage[0].usage.inputTokens, CONFIG.LIVE.MAX_TOKENS_PER_LOG); assert.equal(e.calls.usage[0].usage.outputTokens, 0);
+  e = makeEnv({ lesson: { ...liveLesson(), status: 'completed' } });
+  assert.equal((await lessonLiveLog(e.deps, { lesson_id: 'L1', turns: [{ user: 'a', model: 'b' }] })).status, 409);
+  e = makeEnv({ lesson: null });
+  assert.equal((await lessonLiveLog(e.deps, { lesson_id: 'L1', turns: [] })).status, 404);
 });

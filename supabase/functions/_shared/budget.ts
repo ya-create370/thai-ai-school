@@ -35,3 +35,8 @@ export function isRateLimited(recentCalls: number): boolean {
 }
 
 export { addDays };
+
+export function estimateLiveCostJpy(inputTokens: number, outputTokens: number): number {
+  const p = CONFIG.PRICING_LIVE_JPY_PER_MTOKENS;
+  return (inputTokens * p.input + outputTokens * p.output) / 1_000_000;
+}

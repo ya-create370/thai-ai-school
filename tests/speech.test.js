@@ -84,3 +84,18 @@ test('chunkForTts: 文の区切りで分け、最大個数を超えない／短�
   assert.equal(parts.join('').replace(/\s/g, ''), long.replace(/\s/g, ''), '内容が欠けない');
   assert.deepEqual(chunkForTts(''), []);
 });
+
+import { pcm16ToFloat, cleanTranscript, liveUsageTokens } from '../web/speech.js';
+test('pcm16ToFloat: floatToPcm16 と往復して値が戻る', () => {
+  const back = pcm16ToFloat(floatToPcm16(new Float32Array([0, 0.5, -0.5, 1])));
+  assert.ok(Math.abs(back[1] - 0.5) < 1e-3 && Math.abs(back[2] + 0.5) < 1e-3 && back.length === 4);
+});
+test('cleanTranscript: undefined の混入と余分な空白を除く／単語の一部は残す', () => {
+  assert.equal(cleanTranscript('では undefined  答えは'), 'では 答えは');
+  assert.equal(cleanTranscript('undefinedX'), 'undefinedX');
+  assert.equal(cleanTranscript(null), '');
+});
+test('liveUsageTokens: 出力＝合計−入力（思考トークンを含める）', () => {
+  assert.deepEqual(liveUsageTokens({ promptTokenCount: 319, responseTokenCount: 184, totalTokenCount: 555 }), { input: 319, output: 236 });
+  assert.deepEqual(liveUsageTokens(null), { input: 0, output: 0 });
+});

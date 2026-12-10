@@ -128,3 +128,24 @@ export function chunkForTts(text, maxChars = 110, maxParts = 4) {
   while (out.length > maxParts) { const last = out.pop(); out[out.length - 1] += ' ' + last; }   // 個数の上限を必ず守る
   return out;
 }
+
+/** 16bit PCM（リトルエンディアン）→ Float32。再生用。 */
+export function pcm16ToFloat(bytes) {
+  const n = bytes.length >> 1;
+  const out = new Float32Array(n);
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, n * 2);
+  for (let i = 0; i < n; i++) out[i] = dv.getInt16(i * 2, true) / 32768;
+  return out;
+}
+
+/** 音声会話の文字起こしを整える（モデルが混ぜる "undefined" や余分な空白を除く）。 */
+export function cleanTranscript(s) {
+  return String(s || '').replace(/\bundefined\b/g, '').replace(/\s+/g, ' ').trim();
+}
+
+/** Liveのusageから、そのターンの入力・出力トークンを取り出す（出力＝合計−入力。思考トークンを含める）。 */
+export function liveUsageTokens(u) {
+  const input = Number(u?.promptTokenCount) || 0;
+  const total = Number(u?.totalTokenCount) || 0;
+  return { input, output: Math.max(0, total - input) };
+}

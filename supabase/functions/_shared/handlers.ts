@@ -1,10 +1,10 @@
 // 3つのEdge Functionの本体ロジック。DB・AIは差し替え可能（テストでは偽物を渡す）。
-import { type CallModel, type CallTranscribe, type CallTts, AiError } from './ai.ts';
-import { budgetStatus, estimateCostJpy, estimateTtsCostJpy, isRateLimited, monthStartIso, type BudgetStatus } from './budget.ts';
+import { type CallModel, type CallTranscribe, type CallTts, type CreateLiveToken, AiError } from './ai.ts';
+import { budgetStatus, estimateCostJpy, estimateLiveCostJpy, estimateTtsCostJpy, isRateLimited, monthStartIso, type BudgetStatus } from './budget.ts';
 import { CONFIG } from './config.ts';
 import { buildApplyPayload, buildUnsummarizedPayload, plausibleAttempts, type ExistingMaps } from './lessonEnd.ts';
 import { parseJsonLoose, validate } from './jsonschema.ts';
-import { buildLessonEndPrompt, buildSystemPrompt, buildTranscribePrompt, LESSON_END_SCHEMA, startInstruction } from './prompt.ts';
+import { buildLessonEndPrompt, buildLivePrompt, buildSystemPrompt, buildTranscribePrompt, LESSON_END_SCHEMA, startInstruction } from './prompt.ts';
 import { todayIn } from './srs.ts';
 
 // deno-lint-ignore no-explicit-any
@@ -37,7 +37,7 @@ export interface Repo {
   applyResult(id: string, payload: AnyRec): Promise<AnyRec>;
 }
 
-export interface Deps { repo: Repo; callModel: CallModel; callTts: CallTts; callTranscribe: CallTranscribe; now: () => Date; modelName: string }
+export interface Deps { repo: Repo; callModel: CallModel; callTts: CallTts; callTranscribe: CallTranscribe; createLiveToken: CreateLiveToken; now: () => Date; modelName: string }
 export interface Reply { status: number; body: AnyRec }
 
 const reply = (status: number, body: AnyRec): Reply => ({ status, body });
@@ -262,4 +262,50 @@ export async function lessonListen(d: Deps, body: AnyRec): Promise<Reply> {
   const used = await d.repo.usageSince(monthStartIso(todayIn(CONFIG.TIMEZONE, d.now())));
   const budget = budgetStatus(used, profile.monthly_budget_jpy ?? CONFIG.MONTHLY_BUDGET_JPY);
   return reply(200, { text: out.text.slice(0, CONFIG.LIMITS.MAX_USER_MESSAGE_CHARS), budget });
+}
+
+// ---------- lesson-live-token（音声会話の一時トークンを発行。先生の指示文はトークンに固定） ----------
+export async function lessonLiveToken(d: Deps, body: AnyRec): Promise<Reply> {
+  if (!body?.lesson_id) return reply(400, { error: 'bad_request' });
+  const [lesson, profile] = await Promise.all([d.repo.getLesson(String(body.lesson_id)), d.repo.getProfile()]);
+  if (!lesson) return reply(404, { error: 'lesson_not_found' });
+  if (lesson.status !== 'active') return reply(409, { error: 'lesson_not_active' });
+  if (lesson.turn_count >= CONFIG.LIMITS.MAX_TURNS_PER_LESSON) return reply(409, { error: 'turn_limit_reached', max: CONFIG.LIMITS.MAX_TURNS_PER_LESSON });
+  const { block, budget } = await gate(d, profile);
+  if (block) return block;
+
+  const system = buildLivePrompt({ native: profile.native_language, target: profile.target_language,
+    profileSummary: profile.profile_summary, lessonContext: formatLessonContext(lesson.context as unknown as StartContext),
+    recent: transcriptToText(lesson.transcript.slice(-CONFIG.LIMITS.MAX_CONTEXT_MESSAGES), 3000) });
+  let out;
+  try { out = await d.createLiveToken({ system, expireSeconds: CONFIG.LIVE.MAX_SESSION_SECONDS }); }
+  catch (e) { return aiFail(e); }
+  return reply(200, { token: out.token, model: CONFIG.LIVE.model, max_seconds: CONFIG.LIVE.MAX_SESSION_SECONDS, budget });
+}
+
+// ---------- lesson-live-log（音声会話の内容と利用量を保存。ターンごとに呼ばれる） ----------
+export async function lessonLiveLog(d: Deps, body: AnyRec): Promise<Reply> {
+  if (!body?.lesson_id) return reply(400, { error: 'bad_request' });
+  const clean = (x: unknown) => (typeof x === 'string' ? [...x.replace(/\bundefined\b/g, '').replace(/\s+/g, ' ').trim()].slice(0, CONFIG.LIMITS.MAX_USER_MESSAGE_CHARS).join('') : '');
+  const num = (x: unknown) => (Number.isFinite(x) ? Math.min(Math.max(Math.trunc(x as number), 0), CONFIG.LIVE.MAX_TOKENS_PER_LOG) : 0);
+  const turns = (Array.isArray(body.turns) ? body.turns : []).slice(0, CONFIG.LIVE.MAX_LOG_TURNS)
+    .map((t: AnyRec) => ({ user: clean(t?.user), model: clean(t?.model) })).filter((t: { user: string; model: string }) => t.model || t.user);
+  const inputTokens = num(body.input_tokens), outputTokens = num(body.output_tokens);
+
+  const [lesson, profile] = await Promise.all([d.repo.getLesson(String(body.lesson_id)), d.repo.getProfile()]);
+  if (!lesson) return reply(404, { error: 'lesson_not_found' });
+  if (lesson.status !== 'active') return reply(409, { error: 'lesson_not_active' });
+
+  const usage: Usage = { inputTokens, outputTokens, costJpy: estimateLiveCostJpy(inputTokens, outputTokens) };
+  let turnCount = lesson.turn_count;
+  const at = d.now().toISOString();
+  for (let i = 0; i < turns.length; i++) {
+    turnCount = await d.repo.appendTurn(lesson.id, { userText: turns[i].user, modelText: turns[i].model,
+      usage: i === 0 ? usage : { inputTokens: 0, outputTokens: 0, costJpy: 0 }, at });
+  }
+  if (!turns.length && usage.costJpy > 0) await d.repo.addLessonUsage(lesson.id, usage);
+  await d.repo.logUsage({ lessonId: lesson.id, fn: 'lesson-live', model: CONFIG.LIVE.model, usage, status: 'ok' });
+  const used = await d.repo.usageSince(monthStartIso(todayIn(CONFIG.TIMEZONE, d.now())));
+  const budget = budgetStatus(used, profile.monthly_budget_jpy ?? CONFIG.MONTHLY_BUDGET_JPY);
+  return reply(200, { turn_count: turnCount, turn_limit: CONFIG.LIMITS.MAX_TURNS_PER_LESSON, budget });
 }

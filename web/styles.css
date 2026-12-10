@@ -65,3 +65,8 @@ label { display: block; margin: 8px 0; font-size: 14px; color: var(--muted); } l
 .chip-btn[aria-pressed="true"] { background: var(--brand); color: var(--brand-ink); border-color: var(--brand); }
 .mic { min-width: 64px; } .mic.on { background: var(--bad); color: #fff; border-color: var(--bad); }
 .play { min-height: 32px; padding: 0 6px; align-self: flex-end; }
+
+.live-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; max-width: 640px; margin: 0 auto 8px; }
+.live-btn { min-height: 44px; flex: 1 1 100%; }
+.live-btn.on { background: #b3261e; border-color: #b3261e; }
+.live-status { margin: 0; font-size: 13px; }

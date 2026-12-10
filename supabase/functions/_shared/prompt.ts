@@ -23,6 +23,13 @@ export function buildSystemPrompt(a: { native: string; target: string; profileSu
   return `${common}\n\n${teacher}`;
 }
 
+export function buildLivePrompt(a: { native: string; target: string; profileSummary: string; lessonContext: string; recent: string }): string {
+  const base = buildSystemPrompt(a);
+  const live = fill(PROMPTS['live'], { TARGET_LANGUAGE_NAME: LANGUAGE_NAMES[a.target] ?? a.target }).trim();
+  const recent = a.recent ? `\n\n## ここまでの会話（文字での授業の続きから音声会話に切り替えた場合）\n${a.recent}` : '';
+  return `${base}\n\n${live}${recent}`;
+}
+
 export function startInstruction(): string {
   return PROMPTS['start-instruction'].trim();
 }

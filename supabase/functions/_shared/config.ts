@@ -18,6 +18,17 @@ export const CONFIG = {
   // TTSの推定単価（円 / 100万トークン）。音声出力は高めなので安全側に置く。料金表で未確認のため要更新
   PRICING_TTS_JPY_PER_MTOKENS: { input: 60, output: 3000 },
 
+  // リアルタイム音声会話（Gemini Live）。ブラウザは、サーバーが発行した一時トークンで直接つなぐ。
+  LIVE: {
+    model: 'gemini-4-live',              // 実測: 話し終わりから約0.7秒で声が返る。差し替え可能
+    voice: 'Kore',
+    MAX_SESSION_SECONDS: 600,            // トークンの有効期限＝1回の接続の最大時間（予算の暴走防止）
+    MAX_LOG_TURNS: 6,                    // lesson-live-log 1回で保存できるターン数
+    MAX_TOKENS_PER_LOG: 200_000,         // 1回の報告で認める最大トークン数（不正な値の防止）
+  },
+  // Liveの推定単価（円 / 100万トークン）。音声は高めなので安全側に置く。料金表で未確認のため要更新
+  PRICING_LIVE_JPY_PER_MTOKENS: { input: 600, output: 2400 },
+
   // 推定費用の単価（円 / 100万トークン）。実際より少し高め（安全側）に置く。料金改定時は更新すること。
   PRICING_JPY_PER_MTOKENS: { input: 60, output: 450 },
 

@@ -94,3 +94,31 @@ export const callTranscribe: CallTranscribe = async ({ audioBase64, mime, prompt
   const u = data?.usageMetadata ?? {};
   return { text, inputTokens: Number(u.promptTokenCount ?? 0), outputTokens: Number(u.candidatesTokenCount ?? 0) };
 };
+
+export type CreateLiveToken = (a: { system: string; expireSeconds: number }) => Promise<{ token: string }>;
+
+/** ブラウザ用の一時トークンを発行する。モデル・声・先生の指示文はトークンに固定し、ブラウザ側では変えられない。 */
+export const createLiveToken: CreateLiveToken = async ({ system, expireSeconds }) => {
+  const key = Deno.env.get('GEMINI_API_KEY');
+  if (!key) throw new AiError('missing_api_key', 500);
+  const now = Date.now();
+  const res = await fetch('https://generativelanguage.googleapis.com/v1beta/auth_tokens', {
+    method: 'POST', headers: { 'x-goog-api-key': key, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      uses: 1,
+      expireTime: new Date(now + expireSeconds * 1000).toISOString(),
+      newSessionExpireTime: new Date(now + 60_000).toISOString(),
+      bidiGenerateContentSetup: {
+        model: `models/${CONFIG.LIVE.model}`,
+        generationConfig: { responseModalities: ['AUDIO'],
+          speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: CONFIG.LIVE.voice } } } },
+        systemInstruction: { parts: [{ text: system }] },
+        inputAudioTranscription: {}, outputAudioTranscription: {},
+      },
+    }),
+  });
+  if (!res.ok) throw new AiError(`ai_http_${res.status}`, res.status);
+  const j = await res.json();
+  if (!j?.name) throw new AiError('ai_no_token', 502);
+  return { token: String(j.name) };
+};

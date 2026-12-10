@@ -1,5 +1,6 @@
 // 個人専属AIタイ語スクール PWA（ビルド工程なし）。画面の文言はすべて i18n/*.json から読む。
 import { chunkForTts, cleanForSpeech, splitByScript, toPlayable } from './speech.js';
+import { canLive, startLive } from './live.js';
 import { canRecord, closeMic, openMic, recordUtterance } from './recorder.js';
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
 
@@ -404,12 +405,82 @@ function renderLesson() {
     banner.replaceChildren(...(b ? [b] : []));
     scroll();
   }
+  // ---------- リアルタイム音声会話（Gemini Live） ----------
+  const liveBtn = h('button', { type: 'button', class: 'primary live-btn' }, t('live.start'));
+  const liveStatus = h('p', { class: 'muted live-status', role: 'status' });
+  const bargeBtn = h('button', { type: 'button', class: 'chip-btn', 'aria-pressed': String(!!store.get('v_barge')) }, t('live.barge'));
+  bargeBtn.addEventListener('click', () => { const v = !store.get('v_barge'); store.set('v_barge', v); bargeBtn.setAttribute('aria-pressed', String(v)); });
+  let live = null, pendingLog = [], logging = false;
+  let liveUserBubble = null, liveModelBubble = null;
+  const bubbleText = (b) => b.querySelector('.bubble');
+  const ensureBubble = (role, text) => {
+    const cur = role === 'user' ? liveUserBubble : liveModelBubble;
+    if (cur) { bubbleText(cur).textContent = text; return; }
+    const b = bubble(role, text); log.append(b);
+    if (role === 'user') liveUserBubble = b; else liveModelBubble = b;
+    scroll();
+  };
+  async function flushLiveLog() {                       // 保存に失敗した分は残し、次の機会に再送する
+    if (logging || !pendingLog.length) return;
+    logging = true;
+    const batch = pendingLog.slice(0, 6);
+    const r = await callFn('lesson-live-log', { lesson_id: L.id, turns: batch.map((x) => ({ user: x.user, model: x.model })),
+      input_tokens: batch.reduce((a, x) => a + x.input, 0), output_tokens: batch.reduce((a, x) => a + x.output, 0) });
+    logging = false;
+    if (r.ok) {
+      pendingLog = pendingLog.slice(batch.length); err.textContent = '';
+      L.turns = r.body.turn_count; L.budget = r.body.budget;
+      status.textContent = t('lesson.turns', { n: L.turns, max: r.body.turn_limit });
+      const b = budgetBanner(r.body.budget); banner.replaceChildren(...(b ? [b] : []));
+      if (pendingLog.length) flushLiveLog();
+    } else if (r.body?.error === 'lesson_not_active') { pendingLog = []; }
+    else { err.textContent = t('live.save_failed'); }
+  }
+  function endLive(reason) {
+    live?.stop(); live = null; liveBtn.textContent = t('live.start'); liveBtn.classList.remove('on');
+    liveStatus.textContent = reason === 'time' ? t('live.time_up') : ''; liveUserBubble = liveModelBubble = null;
+    stopListening(); flushLiveLog();
+  }
+  liveBtn.addEventListener('click', async () => {
+    if (live) { endLive(); return; }
+    unlockSpeech(); stopSpeaking(); stopListening(); closeMic(); V.hands = false; err.textContent = '';
+    liveBtn.disabled = true; liveStatus.textContent = t('live.connecting');
+    const r = await callFn('lesson-live-token', { lesson_id: L.id });
+    if (!r.ok) { liveBtn.disabled = false; liveStatus.textContent = ''; err.textContent = r.body?.error === 'budget_exceeded' ? t('budget.exceeded') : errText(r.body); return; }
+    const started = Date.now();
+    try {
+      live = await startLive({ token: r.body.token, model: r.body.model, bargeIn: !!store.get('v_barge') }, {
+        onState: (st) => { liveStatus.textContent = t(`live.${st}`); },
+        onUser: (text) => ensureBubble('user', text),
+        onModel: (text) => ensureBubble('model', text),
+        onTurn: (turn) => {
+          if (turn.user) L.messages.push({ role: 'user', text: turn.user });
+          if (turn.model) L.messages.push({ role: 'model', text: turn.model });
+          liveUserBubble = liveModelBubble = null;
+          pendingLog.push(turn); flushLiveLog();
+        },
+        onClose: (reason) => {
+          const wasLive = !!live; live = null; liveBtn.textContent = t('live.start'); liveBtn.classList.remove('on'); liveBtn.disabled = false;
+          if (String(reason).startsWith('connect_failed')) liveStatus.textContent = t('live.connect_failed');
+          else if (wasLive && reason !== 'user') liveStatus.textContent = Date.now() - started > (r.body.max_seconds - 15) * 1000 ? t('live.time_up') : t('live.connect_failed');
+          flushLiveLog();
+        },
+      });
+      liveBtn.textContent = t('live.stop'); liveBtn.classList.add('on');
+    } catch (e) {
+      live = null; liveStatus.textContent = '';
+      err.textContent = e?.message === 'mic_denied' ? t('live.mic_denied') : t('live.connect_failed');
+    }
+    liveBtn.disabled = false;
+  });
+
   const banner = h('div', {}, budgetBanner(L.budget));
   mount(
     h('header', { class: 'top' }, h('h1', {}, t('lesson.title')), status,
-      h('button', { class: 'ghost', onclick: () => confirm(t('lesson.end_confirm')) && endLesson(L.id) }, t('lesson.end'))),
+      h('button', { class: 'ghost', onclick: () => confirm(t('lesson.end_confirm')) && (endLive(), endLesson(L.id)) }, t('lesson.end'))),
     h('main', { class: 'lesson' }, banner, log),
     (form.onsubmit = send, form.append(err,
+      ...(canLive() ? [h('div', { class: 'live-bar' }, liveBtn, bargeBtn, liveStatus)] : []),
       h('div', { class: 'voice-bar' }, langBtn, toggle('autoRead', 'v_autoread', t('voice.autoread')), toggle('cloud', 'v_cloud', t('voice.cloud')), toggle('cloudListen', 'v_cloudlisten', t('voice.cloud_listen')), toggle('hands', 'v_hands', t('voice.hands'))),
       h('div', { class: 'row' }, micBtn, input, sendBtn)), form));
   scroll();
