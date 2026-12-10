@@ -55,7 +55,7 @@ async function callFn(name, body) {
     return { ok: false, status: 0, body: { error: 'network' } };
   } finally { clearTimeout(timer); }
 }
-const errText = (body) => t(`error.${dict[`error.${body?.error}`] ? body.error : 'unknown'}`);
+const errText = (body) => t(`error.${dict[`error.${body?.error}`] ? body.error : 'unknown'}`) + (body?.detail && typeof body.detail === 'string' ? ` [${body.detail}]` : '');
 
 /* ---------- 共通UI ---------- */
 function budgetBanner(b) {

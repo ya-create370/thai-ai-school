@@ -55,7 +55,8 @@ test('web/ に秘密情報・service_role・AIキーを置いていない／conf
     const s = rd('web/' + f);
     assert.ok(!/service_role|GEMINI|AIza[0-9A-Za-z_-]{20,}|sb_secret_/.test(s), f);
   }
-  assert.ok(/SUPABASE_ANON_KEY: ''/.test(rd('web/config.js')));
+  const key = rd('web/config.js').match(/SUPABASE_ANON_KEY: '([^']*)'/)[1];
+  assert.ok(key === '' || key.startsWith('sb_publishable_') || key.startsWith('eyJ'), '公開用キー以外は置かない');
 });
 
 test('manifest と SW: 必須項目・API通信を横取りしない', () => {

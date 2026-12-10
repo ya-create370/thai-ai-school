@@ -9,7 +9,7 @@ declare const Deno: any;
 
 // 本番では公開ドメインに絞ること（README参照）。ALLOWED_ORIGIN シークレットで指定する。
 const cors = () => ({
-  'access-control-allow-origin': Deno.env.get('ALLOWED_ORIGIN') ?? '*',
+  'access-control-allow-origin': Deno.env.get('ALLOWED_ORIGIN') || '*',
   'access-control-allow-headers': 'authorization, x-client-info, apikey, content-type',
   'access-control-allow-methods': 'POST, OPTIONS',
 });
