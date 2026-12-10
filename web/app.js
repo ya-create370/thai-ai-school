@@ -1,0 +1,355 @@
+// 個人専属AIタイ語スクール PWA（ビルド工程なし）。画面の文言はすべて i18n/*.json から読む。
+import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
+
+const cfg = window.APP_CONFIG || {};
+const root = document.getElementById('app');
+let dict = {};
+let sb = null;
+const S = { profile: null, lesson: null, karteTab: 'overview', authed: false };
+
+/* ---------- 基本ヘルパー ---------- */
+const t = (key, vars = {}) =>
+  (dict[key] ?? key).replace(/\{(\w+)\}/g, (_, k) => (vars[k] ?? ''));
+
+function h(tag, attrs = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === false || v == null) continue;
+    if (k === 'class') el.className = v;
+    else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2), v);
+    else if (k === 'text') el.textContent = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat()) {
+    if (kid == null || kid === false) continue;
+    el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  }
+  return el;
+}
+const mount = (...nodes) => { root.replaceChildren(...nodes); window.scrollTo(0, 0); };
+const store = {
+  get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* 保存できなくても動作は続ける */ } },
+  del(k) { try { localStorage.removeItem(k); } catch { /* 同上 */ } },
+};
+const todayStr = () => new Intl.DateTimeFormat('en-CA', { timeZone: cfg.TIMEZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+const monthStart = () => `${todayStr().slice(0, 7)}-01T00:00:00${cfg.TIMEZONE_OFFSET}`;
+const spinner = () => h('p', { class: 'muted center', role: 'status' }, t('common.loading'));
+
+/* ---------- Edge Function 呼び出し ---------- */
+async function callFn(name, body) {
+  const { data } = await sb.auth.getSession();
+  const token = data.session?.access_token;
+  if (!token) return { ok: false, status: 401, body: { error: 'unauthorized' } };
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 90000);
+  try {
+    const res = await fetch(`${cfg.SUPABASE_URL}/functions/v1/${name}`, {
+      method: 'POST', signal: ctl.signal,
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}`, apikey: cfg.SUPABASE_ANON_KEY },
+      body: JSON.stringify(body ?? {}),
+    });
+    const json = await res.json().catch(() => ({}));
+    return { ok: res.ok, status: res.status, body: json };
+  } catch {
+    return { ok: false, status: 0, body: { error: 'network' } };
+  } finally { clearTimeout(timer); }
+}
+const errText = (body) => t(`error.${dict[`error.${body?.error}`] ? body.error : 'unknown'}`);
+
+/* ---------- 共通UI ---------- */
+function budgetBanner(b) {
+  if (!b || b.level === 'ok') return null;
+  return h('div', { class: `banner ${b.level}`, role: 'status' }, t(`budget.${b.level}`));
+}
+function shell(active, ...content) {
+  const tab = (id, label) => h('button', { class: id === active ? 'active' : '', onclick: () => go(id) }, label);
+  return [
+    h('header', { class: 'top' }, h('h1', {}, t('app.name'))),
+    h('main', {}, ...content),
+    h('nav', { class: 'tabs' }, tab('home', t('nav.home')), tab('karte', t('nav.karte')), tab('settings', t('nav.settings'))),
+  ];
+}
+const go = (view) => ({ home: renderHome, karte: renderKarte, settings: renderSettings }[view] ?? renderHome)();
+const dots = (n) => h('span', { class: 'dots', 'aria-label': `${n}/5` }, '●'.repeat(n) + '○'.repeat(5 - n));
+
+function readingOf(item) {
+  const mode = S.profile?.reading_mode;
+  if (mode === 'none') return '';
+  return item.readings?.[mode] || item.reading || '';
+}
+
+/* ---------- 認証 ---------- */
+function renderLogin(message) {
+  const email = h('input', { type: 'email', autocomplete: 'username', placeholder: t('auth.email'), required: true });
+  const pass = h('input', { type: 'password', autocomplete: 'current-password', placeholder: t('auth.password'), minlength: 8, required: true });
+  const msg = h('p', { class: 'error', role: 'alert' }, message || '');
+  const run = (kind) => async (e) => {
+    e.preventDefault();
+    msg.textContent = '';
+    const creds = { email: email.value.trim(), password: pass.value };
+    const { data, error } = kind === 'signup' ? await sb.auth.signUp(creds) : await sb.auth.signInWithPassword(creds);
+    if (error) { msg.textContent = t('auth.error'); return; }
+    if (kind === 'signup' && !data.session) { msg.textContent = t('auth.confirm_email'); msg.className = 'muted'; return; }
+  };
+  mount(h('main', { class: 'auth' },
+    h('h1', {}, t('app.name')),
+    h('form', { onsubmit: run('login') }, email, pass, msg,
+      h('button', { class: 'primary', type: 'submit' }, t('auth.login')),
+      h('button', { type: 'button', onclick: run('signup') }, t('auth.signup')))));
+}
+
+/* ---------- ホーム ---------- */
+async function loadProfile() {
+  const { data } = await sb.from('profiles').select('*').maybeSingle();
+  S.profile = data || { native_language: 'ja', target_language: 'th', reading_mode: 'romanization', monthly_budget_jpy: null, profile_summary: '' };
+  return S.profile;
+}
+
+async function renderHome() {
+  mount(...shell('home', spinner()));
+  const p = await loadProfile();
+  const lang = p.target_language;
+  const today = todayStr();
+  const cnt = (table, build) => build(sb.from(table).select('id', { count: 'exact', head: true }).eq('language', lang));
+  const [ls, due1, due2, due3, mis, active, used] = await Promise.all([
+    sb.from('learning_state').select('*').eq('language', lang).maybeSingle(),
+    cnt('vocabulary', (q) => q.lte('next_review_date', today)),
+    cnt('grammar', (q) => q.lte('next_review_date', today)),
+    cnt('letters', (q) => q.lte('next_review_date', today)),
+    cnt('mistakes', (q) => q.in('retest_result', ['pending', 'wrong'])),
+    sb.from('lessons').select('id').eq('status', 'active').order('started_at', { ascending: false }).limit(1).maybeSingle(),
+    sb.rpc('usage_since', { p_since: monthStart() }),
+  ]);
+  const limit = p.monthly_budget_jpy ?? cfg.MONTHLY_BUDGET_JPY_DEFAULT;
+  const usedJpy = Number(used.data ?? 0);
+  const ratio = limit > 0 ? usedJpy / limit : 1;
+  const level = ratio >= 1 ? 'exceeded' : ratio >= 0.9 ? 'warn90' : ratio >= 0.7 ? 'warn70' : 'ok';
+  const pending = store.get('pending_end');
+  const stat = (n, label) => h('div', { class: 'stat' }, h('b', {}, n ?? 0), h('span', {}, label));
+
+  const startBtn = h('button', { class: 'primary big', disabled: level === 'exceeded' && !active.data,
+    onclick: () => (active.data ? resumeLesson(active.data.id) : startLesson()) },
+    active.data ? t('home.resume') : t('home.start'));
+
+  mount(...shell('home',
+    pending && h('div', { class: 'banner warn90', role: 'alert' },
+      h('b', {}, t('home.pending_title')), h('p', {}, t('home.pending_body')),
+      h('button', { onclick: () => endLesson(pending.lesson_id) }, t('common.retry'))),
+    budgetBanner({ level }),
+    h('p', { class: 'lead' }, t('home.greeting')),
+    h('div', { class: 'stats' },
+      stat(ls.data?.lesson_count, t('home.stat.lessons')),
+      stat((due1.count ?? 0) + (due2.count ?? 0) + (due3.count ?? 0), t('home.stat.due')),
+      stat(mis.count, t('home.stat.mistakes'))),
+    h('section', { class: 'card' }, h('h2', {}, t('home.next_plan')),
+      h('p', { class: 'pre' }, ls.data?.next_plan || t('home.no_plan'))),
+    startBtn,
+    h('section', { class: 'card' }, h('h2', {}, t('budget.title')),
+      h('div', { class: 'meter' }, h('i', { class: level, style: `width:${Math.min(100, Math.round(ratio * 100))}%` })),
+      h('p', { class: 'muted' }, t('budget.used', { used: Math.round(usedJpy), limit })))));
+}
+
+/* ---------- 授業 ---------- */
+function bubble(role, text) {
+  return h('div', { class: `msg ${role}` }, h('div', { class: 'bubble pre' }, text));
+}
+
+async function startLesson() {
+  mount(...shell('home', spinner()));
+  const r = await callFn('lesson-start', {});
+  if (!r.ok) { await renderHome(); showNotice(r.body?.error === 'budget_exceeded' ? t('budget.exceeded') : errText(r.body)); return; }
+  S.lesson = { id: r.body.lesson_id, messages: [{ role: 'model', text: r.body.message }], turns: 0, budget: r.body.budget };
+  renderLesson();
+}
+
+async function resumeLesson(id) {
+  mount(...shell('home', spinner()));
+  const { data } = await sb.from('lessons').select('id,transcript,turn_count').eq('id', id).maybeSingle();
+  if (!data) { await renderHome(); return; }
+  S.lesson = { id, messages: (data.transcript || []).filter((m) => m.text).map((m) => ({ role: m.role, text: m.text })), turns: data.turn_count, budget: null };
+  renderLesson();
+}
+
+function showNotice(text) {
+  const n = h('div', { class: 'banner warn90', role: 'alert' }, text);
+  const main = root.querySelector('main');
+  if (main) main.prepend(n);
+}
+
+function renderLesson() {
+  const L = S.lesson;
+  const log = h('div', { class: 'chat', 'aria-live': 'polite' }, L.messages.map((m) => bubble(m.role, m.text)));
+  const input = h('textarea', { rows: 2, placeholder: t('lesson.input'), enterkeyhint: 'send', autocomplete: 'off' });
+  const draftKey = `draft:${L.id}`;
+  input.value = store.get(draftKey) || '';
+  input.addEventListener('input', () => store.set(draftKey, input.value));
+  const err = h('p', { class: 'error', role: 'alert' });
+  const sendBtn = h('button', { class: 'primary', type: 'submit' }, t('lesson.send'));
+  const status = h('span', { class: 'muted' }, t('lesson.turns', { n: L.turns, max: cfg.MAX_TURNS_PER_LESSON }));
+
+  const scroll = () => window.scrollTo(0, document.body.scrollHeight);
+  async function send(e) {
+    e.preventDefault();
+    const text = input.value.trim();
+    if (!text || sendBtn.disabled) return;
+    err.textContent = '';
+    sendBtn.disabled = true;
+    const mine = bubble('user', text);
+    const wait = bubble('model', t('lesson.thinking'));
+    log.append(mine, wait); scroll();
+    const r = await callFn('lesson-chat', { lesson_id: L.id, message: text });
+    wait.remove();
+    sendBtn.disabled = false;
+    if (!r.ok) {
+      mine.remove();                       // 送れなかった発話は入力欄に残す（消さない）
+      err.textContent = r.body?.error === 'turn_limit_reached' ? t('lesson.turn_limit') : errText(r.body);
+      return;
+    }
+    input.value = ''; store.del(draftKey);
+    L.messages.push({ role: 'user', text }, { role: 'model', text: r.body.message });
+    L.turns = r.body.turn_count; L.budget = r.body.budget;
+    status.textContent = t('lesson.turns', { n: L.turns, max: r.body.turn_limit });
+    log.append(bubble('model', r.body.message));
+    const b = budgetBanner(r.body.budget);
+    banner.replaceChildren(...(b ? [b] : []));
+    scroll();
+  }
+  const banner = h('div', {}, budgetBanner(L.budget));
+  mount(
+    h('header', { class: 'top' }, h('h1', {}, t('lesson.title')), status,
+      h('button', { class: 'ghost', onclick: () => confirm(t('lesson.end_confirm')) && endLesson(L.id) }, t('lesson.end'))),
+    h('main', { class: 'lesson' }, banner, log),
+    h('form', { class: 'composer', onsubmit: send }, err, h('div', { class: 'row' }, input, sendBtn)));
+  scroll();
+}
+
+async function endLesson(lessonId, opts = {}) {
+  const local = S.lesson?.id === lessonId ? S.lesson.messages : (store.get('pending_end')?.messages || []);
+  store.set('pending_end', { lesson_id: lessonId, messages: local });          // 保存に成功するまで端末にも保持
+  mount(...shell('home', h('p', { class: 'center', role: 'status' }, t('lesson.saving'))));
+  const r = await callFn('lesson-end', { lesson_id: lessonId, skip_summary: !!opts.skipSummary });
+  if (r.ok && ['saved', 'saved_unsummarized', 'already_ended'].includes(r.body.status)) {
+    store.del('pending_end'); store.del(`draft:${lessonId}`);
+    S.lesson = null;
+    return renderResult(r.body);
+  }
+  const b = r.body;
+  mount(...shell('home',
+    h('section', { class: 'card' }, h('h2', {}, t('lesson.save_failed_title')), h('p', { class: 'error', role: 'alert' }, errText(b)),
+      h('button', { class: 'primary', onclick: () => endLesson(lessonId) }, t('common.retry')),
+      ['invalid_ai_output', 'ai_unavailable', 'save_failed'].includes(b.error) &&
+        h('button', { onclick: () => endLesson(lessonId, { skipSummary: true }) }, t('lesson.skip_summary')),
+      h('button', { class: 'ghost', onclick: () => renderHome() }, t('common.back')))));
+}
+
+function renderResult(b) {
+  const c = b.counts;
+  mount(...shell('home',
+    h('section', { class: 'card' },
+      h('h2', {}, b.status === 'saved_unsummarized' ? t('lesson.result.saved_unsummarized') : t('lesson.result.saved')),
+      b.status === 'saved_unsummarized' && b.reason === 'budget_exceeded' && h('p', { class: 'muted' }, t('budget.exceeded')),
+      b.summary && [h('h3', {}, t('lesson.result.summary')), h('p', { class: 'pre' }, b.summary)],
+      b.next_plan && [h('h3', {}, t('lesson.result.next_plan')), h('p', { class: 'pre' }, b.next_plan)],
+      c && h('p', { class: 'muted' }, t('lesson.result.counts', c)),
+      b.uncertain_items?.length > 0 && [h('h3', {}, t('lesson.result.uncertain')), h('ul', {}, b.uncertain_items.map((u) => h('li', {}, u)))]),
+    h('button', { class: 'primary', onclick: () => renderHome() }, t('lesson.result.home'))));
+}
+
+/* ---------- 学習カルテ ---------- */
+async function renderKarte() {
+  mount(...shell('karte', spinner()));
+  const p = S.profile || await loadProfile();
+  const lang = p.target_language;
+  const tabs = ['overview', 'vocabulary', 'grammar', 'mistakes', 'lessons'];
+  const tabBar = h('div', { class: 'subtabs', role: 'tablist' }, tabs.map((id) =>
+    h('button', { role: 'tab', 'aria-selected': id === S.karteTab, class: id === S.karteTab ? 'active' : '',
+      onclick: () => { S.karteTab = id; renderKarte(); } }, t(`karte.tab.${id}`))));
+  const body = h('div', {});
+  mount(...shell('karte', tabBar, body));
+  const empty = () => h('p', { class: 'muted' }, t('common.none'));
+
+  if (S.karteTab === 'overview') {
+    const [ls, sk, vocab] = await Promise.all([
+      sb.from('learning_state').select('*').eq('language', lang).maybeSingle(),
+      sb.from('skills').select('*').eq('language', lang).order('skill'),
+      sb.from('vocabulary').select('correct_count,wrong_count').eq('language', lang),
+    ]);
+    const c = (vocab.data || []).reduce((a, v) => a + v.correct_count, 0), w = (vocab.data || []).reduce((a, v) => a + v.wrong_count, 0);
+    body.append(
+      h('section', { class: 'card' }, h('h2', {}, t('karte.profile_summary')), h('p', { class: 'pre' }, p.profile_summary || t('common.none'))),
+      h('section', { class: 'card' }, h('h2', {}, t('karte.last_summary')), h('p', { class: 'pre' }, ls.data?.last_summary || t('common.none')),
+        h('h3', {}, t('home.next_plan')), h('p', { class: 'pre' }, ls.data?.next_plan || t('common.none')),
+        (c + w) > 0 && h('p', { class: 'muted' }, `${t('karte.accuracy')}: ${Math.round((c / (c + w)) * 100)}%`)),
+      h('section', { class: 'card' }, h('h2', {}, t('karte.skills')),
+        (sk.data || []).length ? (sk.data).map((s) => h('div', { class: 'row between' }, h('span', {}, s.skill), dots(s.level))) : empty()));
+  } else if (S.karteTab === 'vocabulary') {
+    const { data } = await sb.from('vocabulary').select('*').eq('language', lang).order('updated_at', { ascending: false }).limit(300);
+    body.append(...(data?.length ? data.map((v) => h('div', { class: 'item' },
+      h('div', { class: 'row between' }, h('b', { class: 'term' }, v.term), dots(v.mastery)),
+      h('div', { class: 'muted' }, [readingOf(v), v.prosody].filter(Boolean).join(' · ')),
+      h('div', {}, v.meaning), v.example && h('div', { class: 'muted' }, v.example),
+      h('div', { class: 'muted small' }, `${t('karte.correct_wrong', { c: v.correct_count, w: v.wrong_count })} · ${t('karte.next_review')}: ${v.next_review_date || '-'}`))) : [empty()]));
+  } else if (S.karteTab === 'grammar') {
+    const { data } = await sb.from('grammar').select('*').eq('language', lang).order('updated_at', { ascending: false }).limit(200);
+    body.append(...(data?.length ? data.map((g) => h('div', { class: 'item' },
+      h('div', { class: 'row between' }, h('b', { class: 'term' }, g.pattern), dots(g.mastery)),
+      h('div', {}, g.explanation), g.example && h('div', { class: 'muted' }, g.example),
+      h('div', { class: 'muted small' }, `${t('karte.correct_wrong', { c: g.correct_count, w: g.wrong_count })} · ${t('karte.next_review')}: ${g.next_review_date || '-'}`))) : [empty()]));
+  } else if (S.karteTab === 'mistakes') {
+    const { data } = await sb.from('mistakes').select('*').eq('language', lang).order('created_at', { ascending: false }).limit(200);
+    body.append(...(data?.length ? data.map((m) => h('div', { class: 'item' },
+      h('div', { class: 'row between' }, h('b', {}, m.question), h('span', { class: 'chip' }, t(`category.${m.category}`))),
+      h('div', {}, `${t('karte.mistake.your')}: ${m.user_answer || '-'}`),
+      h('div', {}, `${t('karte.mistake.correct')}: ${m.correct_answer || '-'}`),
+      h('div', { class: 'muted' }, m.reason),
+      h('div', { class: 'muted small' }, t(`karte.mistake.retest.${m.retest_result}`)))) : [empty()]));
+  } else {
+    const { data } = await sb.from('lessons').select('id,started_at,status,turn_count,summary').eq('language', lang).order('started_at', { ascending: false }).limit(50);
+    body.append(...(data?.length ? data.map((l) => h('div', { class: 'item' },
+      h('div', { class: 'row between' }, h('b', {}, new Date(l.started_at).toLocaleString()), h('span', { class: 'chip' }, t(`karte.lesson.status.${l.status}`))),
+      l.summary && h('div', { class: 'pre' }, l.summary),
+      l.status === 'active' && h('button', { onclick: () => resumeLesson(l.id) }, t('home.resume')))) : [empty()]));
+  }
+}
+
+/* ---------- 設定 ---------- */
+async function renderSettings() {
+  mount(...shell('settings', spinner()));
+  const p = S.profile || await loadProfile();
+  const modes = cfg.READING_MODES[p.target_language] || ['none'];
+  const sel = h('select', {}, modes.map((m) => h('option', { value: m, selected: m === p.reading_mode }, t(`reading.${m}`))));
+  const budget = h('input', { type: 'number', min: 0, step: 100, inputmode: 'numeric', value: p.monthly_budget_jpy ?? cfg.MONTHLY_BUDGET_JPY_DEFAULT });
+  const msg = h('p', { class: 'muted', role: 'status' });
+  const save = async () => {
+    const { error } = await sb.from('profiles').update({ reading_mode: sel.value, monthly_budget_jpy: Math.max(0, parseInt(budget.value, 10) || 0) }).eq('user_id', p.user_id);
+    msg.textContent = error ? t('error.unknown') : t('settings.saved');
+    if (!error) await loadProfile();
+  };
+  mount(...shell('settings',
+    h('section', { class: 'card' }, h('h2', {}, t('settings.title')),
+      h('label', {}, t('settings.reading_mode'), sel),
+      h('label', {}, t('settings.budget'), budget), h('p', { class: 'muted small' }, t('settings.budget_help')),
+      h('button', { class: 'primary', onclick: save }, t('settings.save')), msg),
+    h('section', { class: 'card' }, h('h2', {}, t('settings.account')),
+      h('button', { onclick: () => sb.auth.signOut() }, t('auth.logout')))));
+}
+
+/* ---------- 起動 ---------- */
+async function boot() {
+  try {
+    const res = await fetch(`./i18n/${cfg.UI_LANGUAGE || 'ja'}.json`);
+    dict = await res.json();
+  } catch { dict = {}; }
+  document.title = t('app.name');
+  if (!cfg.SUPABASE_URL || !cfg.SUPABASE_ANON_KEY) { mount(h('main', {}, h('p', { class: 'error' }, t('setup.missing_config')))); return; }
+  sb = createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
+  sb.auth.onAuthStateChange((event, session) => {
+    if (event === 'SIGNED_OUT') { S.authed = false; S.profile = null; S.lesson = null; renderLogin(); }
+    else if (event === 'SIGNED_IN' && session && !S.authed) { S.authed = true; renderHome(); }   // 再フォーカス時の再発火で授業を中断しない
+  });
+  const { data } = await sb.auth.getSession();
+  if (data.session) { S.authed = true; renderHome(); } else renderLogin();
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
+}
+boot();
