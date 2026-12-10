@@ -171,7 +171,7 @@ const voiceFor = (lang) => {
   const base = lang.split('-')[0];
   const cands = vs.filter((v) => v.lang.replace('_', '-') === lang || v.lang.replace('_', '-').startsWith(base));
   // 高品質の声（Premium / Enhanced / Siri / 拡張）を優先し、ネットワーク音声より端末内の声を選ぶ
-  const score = (v) => (/premium|enhanced|siri|拡張|プレミアム/i.test(v.name) ? 4 : 0) + (v.localService ? 1 : 0) + (v.lang.replace('_', '-') === lang ? 1 : 0);
+  const score = (v) => (/premium|enhanced|siri|\u62e1\u5f35|\u30d7\u30ec\u30df\u30a2\u30e0/i.test(v.name) ? 4 : 0) + (v.localService ? 1 : 0) + (v.lang.replace('_', '-') === lang ? 1 : 0);
   return cands.sort((a, b) => score(b) - score(a))[0];
 };
 function unlockSpeech() {   // iOS はユーザー操作の中で最初の発話を行う必要がある
