@@ -1,4 +1,4 @@
-// 間隔反復（SM-2）と習得度の計算。「AIは教える、コードは数える」。
+// 間隔反復（忘却曲線にもとづく段階式）と習得度の計算。「AIは教える、コードは数える」。
 // Deno（Edge Functions）と Node（テスト）の両方で動く純粋関数だけを置く。
 
 export interface SrsState {
@@ -14,6 +14,9 @@ export interface SrsResult extends SrsState {
 
 export const INITIAL_STATE: SrsState = { mastery: 0, ease: 2.5, intervalDays: 0, repetitions: 0 };
 const MAX_INTERVAL_DAYS = 365;
+/** 復習の間隔（日）。覚えた直後ほど短く、定着するほど空ける。段階は repetitions（連続して思い出せた回数）。 */
+export const REVIEW_LADDER_DAYS = [1, 4, 14, 30, 90, 180];
+const ladder = (stage: number) => REVIEW_LADDER_DAYS[Math.min(Math.max(stage, 0), REVIEW_LADDER_DAYS.length - 1)];
 
 /** 観測された回答から品質(0〜5)を決める。回答が無ければ null（SM-2を進めない）。 */
 export function qualityFromObservation(o: { attempts: number; correct: number; hintUsed: boolean }): number | null {
@@ -42,23 +45,26 @@ export function introduce(today: string): SrsResult {
   return { ...INITIAL_STATE, nextReviewDate: addDays(today, 1) };
 }
 
-/** SM-2 の1ステップ。 */
+/**
+ * 段階式の1ステップ。
+ * - 品質4以上（楽に思い出せた）: 次の段階へ進む（1→4→14→30→90→180日）
+ * - 品質3（あやしかった）: 同じ段階の間隔でもう一度
+ * - 品質2以下（忘れた）: 最初の段階（翌日）に戻る
+ */
 export function review(state: SrsState, quality: number, today: string): SrsResult {
   if (!Number.isInteger(quality) || quality < 0 || quality > 5) throw new RangeError('quality must be 0..5');
-  let { ease, intervalDays, repetitions } = state;
+  let { repetitions } = state;
+  let intervalDays: number;
   let mastery = state.mastery;
 
   if (quality < 3) {
     repetitions = 0;
-    intervalDays = 1;
-    // SM-2: 失敗時は ease を変えない
+    intervalDays = ladder(0);
+  } else if (quality === 3) {
+    intervalDays = ladder(Math.max(repetitions - 1, 0));   // 進めず、直前の段階の間隔でやり直す
   } else {
-    if (repetitions === 0) intervalDays = 1;
-    else if (repetitions === 1) intervalDays = 6;
-    else intervalDays = Math.round(intervalDays * ease);
+    intervalDays = ladder(repetitions);
     repetitions += 1;
-    const q = 5 - quality;
-    ease = Math.max(1.3, round2(ease + 0.1 - q * (0.08 + q * 0.02)));
   }
   intervalDays = Math.min(Math.max(intervalDays, 1), MAX_INTERVAL_DAYS);
 
@@ -66,11 +72,7 @@ export function review(state: SrsState, quality: number, today: string): SrsResu
   else if (quality < 3) mastery -= 1;
   mastery = Math.min(5, Math.max(0, mastery));
 
-  return { mastery, ease: round2(ease), intervalDays, repetitions, nextReviewDate: addDays(today, intervalDays) };
-}
-
-function round2(n: number): number {
-  return Math.round(n * 100) / 100;
+  return { mastery, ease: state.ease, intervalDays, repetitions, nextReviewDate: addDays(today, intervalDays) };
 }
 
 /** 観測に基づき、既存状態（無ければ新規）を更新する。出題が無ければ既存状態を保つ。 */

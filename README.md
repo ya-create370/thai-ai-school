@@ -5,7 +5,7 @@
 
 ## 仕組み（要点）
 - **DBが正本**：学習状態はすべてSupabase（PostgreSQL、全テーブルRLS）。AIの会話記憶に頼らない
-- **AIは教える、コードは数える**：復習日・習得度は `supabase/functions/_shared/srs.ts`（SM-2）が計算
+- **AIは教える、コードは数える**：復習日・習得度は `supabase/functions/_shared/srs.ts`（忘却曲線にもとづく段階式。1日→4日→2週間→1か月→3か月→半年。忘れたら翌日に戻る）が計算
 - **AIの出力はJSONで受け取り、検証してから保存**（`prompts/lesson-end-schema.json`）
 - **予算ガード**：呼び出し前に当月累計を確認し、上限で停止。70%・90%で画面に警告。短時間の連続呼び出しは一時停止
 - AIキーは Edge Function のシークレットだけ。ブラウザに出るのは Supabase の URL と anon キーのみ

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addDays, applyObservation, introduce, qualityFromObservation, review, todayIn, INITIAL_STATE } from '../supabase/functions/_shared/srs.ts';
+import { REVIEW_LADDER_DAYS, addDays, applyObservation, introduce, qualityFromObservation, review, todayIn, INITIAL_STATE } from '../supabase/functions/_shared/srs.ts';
 
 test('品質: 全問正解・ヒントなし=5、ヒントあり=4、半分以上=3、一部=2、全滅=1、未出題=null', () => {
   assert.equal(qualityFromObservation({ attempts: 3, correct: 3, hintUsed: false }), 5);
@@ -23,32 +23,29 @@ test('todayIn: バンコク時間で日付が決まる', () => {
   assert.equal(todayIn('Asia/Bangkok', new Date('2026-12-10T16:00:00Z')), '2026-12-10');
 });
 
-test('SM-2: 連続正解で 1日→6日→×ease と伸びる', () => {
-  let s = { ...INITIAL_STATE };
-  let r = review(s, 5, '2026-12-10');
-  assert.deepEqual([r.intervalDays, r.repetitions, r.mastery, r.nextReviewDate], [1, 1, 1, '2026-12-11']);
-  r = review(r, 5, '2026-12-11');
-  assert.deepEqual([r.intervalDays, r.repetitions], [6, 2]);
-  const e = r.ease;
-  r = review(r, 5, '2026-12-17');
-  assert.equal(r.intervalDays, Math.round(6 * e));
-  assert.equal(r.repetitions, 3);
-  assert.equal(r.mastery, 3);
+test('段階式: 連続して思い出せると 1日→4日→14日→30日→90日→180日 と伸び、その後は180日のまま', () => {
+  let r = { ...INITIAL_STATE }; let day = '2026-12-10'; const got = [];
+  for (let i = 0; i < 8; i++) { r = review(r, 5, day); got.push(r.intervalDays); day = r.nextReviewDate; }
+  assert.deepEqual(got, [1, 4, 14, 30, 90, 180, 180, 180]);
+  assert.deepEqual(REVIEW_LADDER_DAYS, [1, 4, 14, 30, 90, 180]);
+  assert.equal(review({ ...INITIAL_STATE, repetitions: 1 }, 5, '2026-12-10').nextReviewDate, '2026-12-14');
 });
 
-test('SM-2: 失敗すると間隔が1日に戻り、easeは変わらず、習得度が1下がる', () => {
-  const s = { mastery: 3, ease: 2.6, intervalDays: 20, repetitions: 4 };
-  const r = review(s, 1, '2026-12-10');
-  assert.deepEqual([r.intervalDays, r.repetitions, r.ease, r.mastery, r.nextReviewDate], [1, 0, 2.6, 2, '2026-12-11']);
+test('段階式: 忘れる(品質2以下)と翌日・最初の段階に戻り、習得度が1下がる', () => {
+  const r = review({ mastery: 3, ease: 2.5, intervalDays: 30, repetitions: 4 }, 1, '2026-12-10');
+  assert.deepEqual([r.intervalDays, r.repetitions, r.mastery, r.nextReviewDate], [1, 0, 2, '2026-12-11']);
 });
 
-test('SM-2: easeは1.3未満にならない／習得度は0〜5／間隔は365日上限', () => {
-  let s = { mastery: 0, ease: 1.3, intervalDays: 0, repetitions: 0 };
-  for (let i = 0; i < 5; i++) s = review(s, 3, '2026-12-10');
-  assert.ok(s.ease >= 1.3);
+test('段階式: あやしい(品質3)は段階を進めず、直前の間隔でやり直す', () => {
+  const r = review({ mastery: 2, ease: 2.5, intervalDays: 14, repetitions: 3 }, 3, '2026-12-10');
+  assert.deepEqual([r.intervalDays, r.repetitions, r.mastery], [14, 3, 2]);
+  assert.equal(review({ ...INITIAL_STATE }, 3, '2026-12-10').intervalDays, 1);
+});
+
+test('習得度は0〜5／間隔は365日以内／品質の範囲外は拒否', () => {
   assert.equal(review({ mastery: 0, ease: 2.5, intervalDays: 0, repetitions: 0 }, 0, '2026-12-10').mastery, 0);
-  assert.equal(review({ mastery: 5, ease: 2.5, intervalDays: 300, repetitions: 5 }, 5, '2026-12-10').mastery, 5);
-  assert.equal(review({ mastery: 5, ease: 3, intervalDays: 300, repetitions: 5 }, 5, '2026-12-10').intervalDays, 365);
+  assert.equal(review({ mastery: 5, ease: 2.5, intervalDays: 300, repetitions: 9 }, 5, '2026-12-10').mastery, 5);
+  assert.ok(review({ mastery: 5, ease: 2.5, intervalDays: 300, repetitions: 9 }, 5, '2026-12-10').intervalDays <= 365);
   assert.throws(() => review(INITIAL_STATE, 6, '2026-12-10'));
 });
 

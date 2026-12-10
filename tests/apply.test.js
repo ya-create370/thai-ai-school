@@ -23,7 +23,7 @@ async function setup() {
 const empty = () => ({ vocabulary: new Map(), grammar: new Map(), letters: new Map() });
 const apply = (db, id, p) => db.query('select public.apply_lesson_result($1, $2::jsonb) as r', [id, JSON.stringify(p)]);
 
-test('授業終了ペイロードがDBに保存され、翌授業で既存項目のSM-2が進む', async () => {
+test('授業終了ペイロードがDBに保存され、翌授業で既存項目の復習間隔が進む', async () => {
   const db = await setup();
   await db.exec(`insert into lessons (id, language) values ('${L}','th'), ('${L2}','th');`);
   await db.exec(`insert into mistakes (id, lesson_id, language, question, category) values ('${M}','${L}','th','old','prosody');`);
@@ -53,7 +53,7 @@ test('授業終了ペイロードがDBに保存され、翌授業で既存項目
   assert.equal((await apply(db, L, p1)).rows[0].r.already_applied, true);
   assert.equal((await db.query(`select correct_count from vocabulary where term = 'สวัสดี'`)).rows[0].correct_count, 2);
 
-  // 2回目の授業: 既存の状態を読み込み、SM-2が進む（1日→6日）
+  // 2回目の授業: 既存の状態を読み込み、復習間隔が進む（1日→4日）
   const ex = (await db.query(`select term, mastery, ease, interval_days, repetitions, next_review_date from vocabulary`)).rows;
   const existing = empty();
   for (const r of ex) existing.vocabulary.set(r.term, { mastery: r.mastery, ease: Number(r.ease), intervalDays: r.interval_days,
@@ -62,8 +62,8 @@ test('授業終了ペイロードがDBに保存され、翌授業で既存項目
   const p2 = buildApplyPayload({ aiResult: ai2, existing, validRetestIds: new Set(), today: '2026-12-11' });
   await apply(db, L2, p2);
   const v2 = (await db.query(`select * from vocabulary where term = 'สวัสดี'`)).rows[0];
-  assert.deepEqual([v2.correct_count, v2.interval_days, v2.repetitions, v2.mastery], [4, 6, 2, 2]);
-  assert.equal((await db.query(`select to_char(next_review_date,'YYYY-MM-DD') d from vocabulary where term = 'สวัสดี'`)).rows[0].d, '2026-12-17');
+  assert.deepEqual([v2.correct_count, v2.interval_days, v2.repetitions, v2.mastery], [4, 4, 2, 2]);
+  assert.equal((await db.query(`select to_char(next_review_date,'YYYY-MM-DD') d from vocabulary where term = 'สวัสดี'`)).rows[0].d, '2026-12-15');
 });
 
 test('要約なし保存: 授業は閉じ、学習状態の next_plan は上書きされない', async () => {
