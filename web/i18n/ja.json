@@ -137,5 +137,6 @@
   "live.hint": "ボタンを押して、そのまま話しかけてください。ボタンは1回押せばよく、終えるまで会話が続きます。",
   "live.lag": "（前の応答 {s}秒）",
   "voice.settings": "音声の設定",
-  "live.mic_level": "マイクの音量"
+  "live.mic_level": "マイクの音量",
+  "live.example": "標準の声でお手本："
 }

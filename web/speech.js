@@ -149,3 +149,15 @@ export function liveUsageTokens(u) {
   const total = Number(u?.totalTokenCount) || 0;
   return { input, output: Math.max(0, total - input) };
 }
+
+/** 文の中の学習言語の語句（連続する学習言語の文字のまとまり）を、重複なしで取り出す。お手本の再生用。 */
+export function targetSegments(text, target) {
+  const sc = target.script;
+  const re = new RegExp(`${sc}(?:[\\s.,!?、。]*${sc})*`, 'g');
+  const seen = new Set(); const out = [];
+  for (const m of String(text || '').matchAll(re)) {
+    const t = m[0].replace(/\s+/g, ' ').trim();
+    if (t && !seen.has(t)) { seen.add(t); out.push(t); }
+  }
+  return out;
+}

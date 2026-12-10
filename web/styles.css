@@ -80,3 +80,5 @@ label { display: block; margin: 8px 0; font-size: 14px; color: var(--muted); } l
 main.lesson { padding-bottom: 150px; }
 
 .mic-meter { font-family: monospace; font-size: 12px; letter-spacing: 1px; color: #2a5; }
+
+.examples { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }

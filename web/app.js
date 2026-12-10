@@ -1,5 +1,5 @@
 // 個人専属AIタイ語スクール PWA（ビルド工程なし）。画面の文言はすべて i18n/*.json から読む。
-import { chunkForTts, cleanForSpeech, splitByScript, toPlayable } from './speech.js';
+import { chunkForTts, cleanForSpeech, splitByScript, targetSegments, toPlayable } from './speech.js';
 import { canLive, prepareLive, startLive } from './live.js';
 import { canRecord, closeMic, openMic, recordUtterance } from './recorder.js';
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
@@ -421,6 +421,25 @@ function renderLesson() {
     if (role === 'user') liveUserBubble = b; else liveModelBubble = b;
     scroll();
   };
+  // 先生（Live）の声は学習言語の発音が不自然なため、返事の中の学習言語の語句を、端末の標準の声でお手本として再生する
+  const speakExample = (seg, done) => {
+    if (!('speechSynthesis' in window)) { done?.(); return; }
+    const u = new SpeechSynthesisUtterance(seg); const sp = speechCfg();
+    u.lang = sp.lang; const v = voiceFor(sp.lang); if (v) u.voice = v; u.rate = sp.rate;
+    u.onend = u.onerror = () => done?.();
+    window.speechSynthesis.speak(u);
+  };
+  function playExamples(segs) {
+    if (!live || !segs.length) return;
+    live.mute(true);
+    const next = (i) => { if (!live || i >= segs.length) { live?.mute(false); return; } speakExample(segs[i], () => setTimeout(() => next(i + 1), 250)); };
+    live.whenIdle(() => next(0));
+  }
+  function exampleChips(bubbleEl, segs) {
+    if (!bubbleEl || !segs.length) return;
+    bubbleEl.append(h('div', { class: 'examples' }, h('span', { class: 'muted' }, t('live.example')),
+      segs.map((seg) => h('button', { type: 'button', class: 'chip-btn', onclick: () => { stopSpeaking(); speakExample(seg); } }, `🔊 ${seg}`))));
+  }
   async function flushLiveLog() {                       // 保存に失敗した分は残し、次の機会に再送する
     if (logging || !pendingLog.length) return;
     logging = true;
@@ -460,6 +479,8 @@ function renderLesson() {
         onTurn: (turn) => {
           if (turn.user) L.messages.push({ role: 'user', text: turn.user });
           if (turn.model) L.messages.push({ role: 'model', text: turn.model });
+          const segs = targetSegments(turn.model, speechCfg()).slice(0, 4);
+          exampleChips(liveModelBubble, segs); playExamples(segs);
           liveUserBubble = liveModelBubble = null;
           pendingLog.push(turn); flushLiveLog();
         },

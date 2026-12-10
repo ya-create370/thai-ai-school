@@ -99,3 +99,11 @@ test('liveUsageTokens: 出力＝合計−入力（思考トークンを含める
   assert.deepEqual(liveUsageTokens({ promptTokenCount: 319, responseTokenCount: 184, totalTokenCount: 555 }), { input: 319, output: 236 });
   assert.deepEqual(liveUsageTokens(null), { input: 0, output: 0 });
 });
+
+import { targetSegments } from '../web/speech.js';
+test('targetSegments: 学習言語の語句だけを重複なしで取り出す', () => {
+  const th = { lang: 'th-TH', script: '[\\u0E00-\\u0E7F]' };
+  assert.deepEqual(targetSegments('ホテルは \u0E42\u0E23\u0E07\u0E41\u0E23\u0E21 です。\u0E42\u0E23\u0E07\u0E41\u0E23\u0E21 と \u0E42\u0E23\u0E07\u0E40\u0E23\u0E35\u0E22\u0E19', th),
+    ['\u0E42\u0E23\u0E07\u0E41\u0E23\u0E21', '\u0E42\u0E23\u0E07\u0E40\u0E23\u0E35\u0E22\u0E19']);
+  assert.deepEqual(targetSegments('日本語だけ', th), []);
+});

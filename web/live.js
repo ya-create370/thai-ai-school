@@ -38,7 +38,7 @@ export async function startLive({ token, model, bargeIn = false, prepared }, han
   ctx.onstatechange = () => { if (ctx.state === 'suspended' || ctx.state === 'interrupted') ctx.resume?.(); };
 
   const ws = new WebSocket(`${WS_BASE}?access_token=${encodeURIComponent(token)}`);
-  let closed = false, ready = false;
+  let closed = false, ready = false, muted = false;
   let userText = '', modelText = '';
   let sources = [], nextTime = 0, speakingUntil = 0, lastVoiceAt = 0, awaiting = false;
 
@@ -70,7 +70,7 @@ export async function startLive({ token, model, bargeIn = false, prepared }, han
     for (let i = 0; i < raw.length; i += 8) sum += raw[i] * raw[i];
     const rms = Math.sqrt(sum / (raw.length / 8));
     handlers.onLevel?.(Math.min(1, rms * MIC_GAIN * 6));
-    if (!bargeIn && isPlaying()) return;
+    if (muted || (!bargeIn && isPlaying())) return;
     if (rms * MIC_GAIN > 0.02) { lastVoiceAt = Date.now(); awaiting = true; }   // 最後に声が出た時刻（遅れの計測用）
     const x = new Float32Array(raw.length); for (let i = 0; i < raw.length; i++) x[i] = raw[i] * MIC_GAIN;
     const pcm = floatToPcm16(downsample(x, ctx.sampleRate, IN_RATE));
@@ -106,5 +106,8 @@ export async function startLive({ token, model, bargeIn = false, prepared }, han
   };
   ws.onclose = (e) => finish(ready ? 'closed' : `connect_failed:${e.code}`);
   ws.onerror = () => { /* onclose で処理 */ };
-  return { stop: () => { if (userText || modelText || lastUsage) flushTurn(lastUsage); finish('user'); } };
+  return {
+    mute: (b) => { muted = !!b; },                                                    // 端末の声（お手本）を再生している間はマイクを送らない
+    whenIdle: (cb) => setTimeout(() => { if (!closed) cb(); }, Math.max(0, (speakingUntil - ctx.currentTime) * 1000) + 150),   // 先生の声が終わってから呼ぶ
+    stop: () => { if (userText || modelText || lastUsage) flushTurn(lastUsage); finish('user'); } };
 }
