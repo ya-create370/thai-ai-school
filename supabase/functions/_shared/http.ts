@@ -1,5 +1,5 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
-import { callModel } from './ai.ts';
+import { callModel, callTts } from './ai.ts';
 import { CONFIG } from './config.ts';
 import type { Deps, Reply } from './handlers.ts';
 import { createRepo } from './repo.ts';
@@ -29,7 +29,7 @@ export function serve(run: (d: Deps, body: Record<string, unknown>) => Promise<R
       const { data, error } = await sb.auth.getUser(auth.replace(/^Bearer\s+/i, ''));
       if (error || !data?.user) return json(401, { error: 'unauthorized' });
       const body = await req.json().catch(() => ({}));
-      const deps: Deps = { repo: createRepo(sb, data.user.id), callModel, now: () => new Date(), modelName: CONFIG.AI.model };
+      const deps: Deps = { repo: createRepo(sb, data.user.id), callModel, callTts, now: () => new Date(), modelName: CONFIG.AI.model };
       const r = await run(deps, body);
       return json(r.status, r.body);
     } catch (e) {

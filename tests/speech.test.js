@@ -24,3 +24,18 @@ test('splitByScript: 日本語だけ・空文字', () => {
   assert.deepEqual(splitByScript('次の問題です', th, 'ja-JP'), [{ text: '次の問題です', lang: 'ja-JP' }]);
   assert.deepEqual(splitByScript('', th, 'ja-JP'), []);
 });
+
+import { pcmToWav, toPlayable } from '../web/speech.js';
+test('pcmToWav: 44バイトのWAVヘッダ（RIFF/WAVE/24kHz/16bit/モノラル）を付ける', () => {
+  const w = pcmToWav(new Uint8Array([1, 2, 3, 4]), 24000);
+  const dv = new DataView(w.buffer);
+  assert.equal(w.length, 48);
+  assert.equal(String.fromCharCode(...w.slice(0, 4)), 'RIFF'); assert.equal(String.fromCharCode(...w.slice(8, 12)), 'WAVE');
+  assert.equal(dv.getUint32(24, true), 24000); assert.equal(dv.getUint16(34, true), 16); assert.equal(dv.getUint32(40, true), 4);
+});
+test('toPlayable: wavはそのまま、L16(PCM)はWAVにする', () => {
+  const b64 = Buffer.from([1, 2, 3, 4]).toString('base64');
+  assert.equal(toPlayable(b64, 'audio/wav').bytes.length, 4);
+  const p = toPlayable(b64, 'audio/l16; rate=24000; channels=1');
+  assert.equal(p.type, 'audio/wav'); assert.equal(p.bytes.length, 48);
+});

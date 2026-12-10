@@ -30,3 +30,34 @@ export function splitByScript(text, target, nativeLang) {
   push(clean.slice(last), nativeLang);
   return out;
 }
+
+/** base64 → バイト列 */
+export function b64ToBytes(b64) {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+/** 生のPCM（16bit・モノラル）にWAVヘッダを付ける。サンプルレートは mime の rate= から読む（無ければ24000）。 */
+export function pcmToWav(pcm, rate = 24000) {
+  const h = new DataView(new ArrayBuffer(44));
+  const w = (o, str) => { for (let i = 0; i < str.length; i++) h.setUint8(o + i, str.charCodeAt(i)); };
+  w(0, 'RIFF'); h.setUint32(4, 36 + pcm.length, true); w(8, 'WAVEfmt ');
+  h.setUint32(16, 16, true); h.setUint16(20, 1, true); h.setUint16(22, 1, true);
+  h.setUint32(24, rate, true); h.setUint32(28, rate * 2, true); h.setUint16(32, 2, true); h.setUint16(34, 16, true);
+  w(36, 'data'); h.setUint32(40, pcm.length, true);
+  const out = new Uint8Array(44 + pcm.length);
+  out.set(new Uint8Array(h.buffer), 0); out.set(pcm, 44);
+  return out;
+}
+
+/** APIの音声（mime付き）を、<audio> で再生できる { bytes, type } にそろえる。 */
+export function toPlayable(b64, mime) {
+  const bytes = b64ToBytes(b64);
+  if (/l16|pcm/i.test(mime)) {
+    const rate = Number((mime.match(/rate=(\d+)/) || [])[1]) || 24000;
+    return { bytes: pcmToWav(bytes, rate), type: 'audio/wav' };
+  }
+  return { bytes, type: mime || 'audio/wav' };
+}

@@ -1,5 +1,5 @@
 // 個人専属AIタイ語スクール PWA（ビルド工程なし）。画面の文言はすべて i18n/*.json から読む。
-import { splitByScript } from './speech.js';
+import { cleanForSpeech, splitByScript, toPlayable } from './speech.js';
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
 
 const cfg = window.APP_CONFIG || {};
@@ -163,7 +163,12 @@ const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 const V = {
   rec: null, listening: false, speakTarget: true,
   autoRead: store.get('v_autoread') ?? true, hands: store.get('v_hands') ?? false,
+  cloud: store.get('v_cloud') ?? true, warnedFallback: false,
 };
+const player = new Audio();
+player.setAttribute('playsinline', '');
+const ttsCache = new Map();   // 同じ文の再生で費用を二重に払わない
+let speakToken = 0;           // 読み上げの中断・取り違え防止
 const speechCfg = () => cfg.SPEECH?.[S.profile?.target_language] || { lang: 'en-US', script: '[A-Za-z]', rate: 1 };
 const nativeSpeech = () => cfg.SPEECH?.[S.profile?.native_language] || { lang: 'en-US', rate: 1 };
 const voiceFor = (lang) => {
@@ -174,13 +179,40 @@ const voiceFor = (lang) => {
   const score = (v) => (/premium|enhanced|siri|\u62e1\u5f35|\u30d7\u30ec\u30df\u30a2\u30e0/i.test(v.name) ? 4 : 0) + (v.localService ? 1 : 0) + (v.lang.replace('_', '-') === lang ? 1 : 0);
   return cands.sort((a, b) => score(b) - score(a))[0];
 };
-function unlockSpeech() {   // iOS はユーザー操作の中で最初の発話を行う必要がある
+const SILENT_WAV = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
+function unlockSpeech() {   // iOS はユーザー操作の中で最初の音声再生を行う必要がある
   try { if ('speechSynthesis' in window) window.speechSynthesis.speak(new SpeechSynthesisUtterance('')); } catch { /* 未対応でも続行 */ }
+  try { player.src = SILENT_WAV; player.play().catch(() => {}); } catch { /* 未対応でも続行 */ }
 }
-function stopSpeaking() { try { window.speechSynthesis?.cancel(); } catch { /* 未対応 */ } }
-function speak(text, onDone) {
+function stopSpeaking() {
+  speakToken += 1;
+  try { window.speechSynthesis?.cancel(); } catch { /* 未対応 */ }
+  try { player.pause(); player.dispatchEvent(new Event('ended')); } catch { /* 停止済み */ }
+}
+
+// 高品質の声（Gemini TTS。サーバー経由・費用は月額上限に含まれる）
+async function cloudAudioUrl(text) {
+  if (ttsCache.has(text)) return ttsCache.get(text);
+  const r = await callFn('lesson-speak', { text });
+  if (!r.ok || !r.body?.audio) throw new Error(r.body?.error || 'tts_failed');
+  const { bytes, type } = toPlayable(r.body.audio, r.body.mime);
+  const url = URL.createObjectURL(new Blob([bytes], { type }));
+  ttsCache.set(text, url);
+  return url;
+}
+function playUrl(url) {
+  return new Promise((resolve, reject) => {
+    const done = () => { player.removeEventListener('ended', done); player.removeEventListener('error', fail); resolve(); };
+    const fail = () => { player.removeEventListener('ended', done); player.removeEventListener('error', fail); reject(new Error('play_failed')); };
+    player.addEventListener('ended', done); player.addEventListener('error', fail);
+    player.src = url;
+    player.play().catch(fail);
+  });
+}
+
+// 端末の声（ブラウザ標準。無料）
+function browserSpeak(text, onDone) {
   if (!('speechSynthesis' in window)) { onDone?.(); return false; }
-  stopSpeaking();
   const parts = splitByScript(text, speechCfg(), nativeSpeech().lang);
   if (!parts.length) { onDone?.(); return true; }
   parts.forEach((p, i) => {
@@ -192,6 +224,28 @@ function speak(text, onDone) {
     window.speechSynthesis.speak(u);
   });
   return true;
+}
+
+async function speak(text, onDone) {
+  stopSpeaking();
+  const my = speakToken;
+  const clean = cleanForSpeech(text).slice(0, 500);
+  if (V.cloud && clean) {
+    try {
+      const url = await cloudAudioUrl(clean);
+      if (my !== speakToken) return true;       // 途中で止められた
+      await playUrl(url);
+      if (my === speakToken) onDone?.();
+      return true;
+    } catch {
+      if (my !== speakToken) return true;
+      if (!V.warnedFallback) {                  // 予算上限・混雑・通信失敗など: 端末の声に戻す（初回だけ知らせる）
+        V.warnedFallback = true;
+        const e = document.querySelector('.composer .error'); if (e) e.textContent = t('voice.cloud_fallback');
+      }
+    }
+  }
+  return browserSpeak(text, onDone);
 }
 
 async function startLesson() {
@@ -311,7 +365,7 @@ function renderLesson() {
       h('button', { class: 'ghost', onclick: () => confirm(t('lesson.end_confirm')) && endLesson(L.id) }, t('lesson.end'))),
     h('main', { class: 'lesson' }, banner, log),
     (form.onsubmit = send, form.append(err,
-      h('div', { class: 'voice-bar' }, langBtn, toggle('autoRead', 'v_autoread', t('voice.autoread')), toggle('hands', 'v_hands', t('voice.hands'))),
+      h('div', { class: 'voice-bar' }, langBtn, toggle('autoRead', 'v_autoread', t('voice.autoread')), toggle('cloud', 'v_cloud', t('voice.cloud')), toggle('hands', 'v_hands', t('voice.hands'))),
       h('div', { class: 'row' }, micBtn, input, sendBtn)), form));
   scroll();
   if (L.turns === 0 && L.messages.length === 1 && V.autoRead) readReply(L.messages[0].text);   // 開始直後の先生の第一声

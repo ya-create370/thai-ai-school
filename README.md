@@ -14,7 +14,7 @@
 web/                PWA（ビルド工程なし）  config.js に URL と anon キーを書く
 web/i18n/ja.json    画面の文言
 supabase/migrations DBスキーマ・RLS・保存関数
-supabase/functions  lesson-start / lesson-chat / lesson-end ＋ _shared/
+supabase/functions  lesson-start / lesson-chat / lesson-end / lesson-speak（読み上げ）＋ _shared/
 prompts/            AI教師の指示文（common.md, teacher.th.md, lesson-end.md）・JSONスキーマ・languages.json
 tests/              テスト
 ```
@@ -63,7 +63,9 @@ npx supabase db push
 npx supabase functions deploy lesson-start
 npx supabase functions deploy lesson-chat
 npx supabase functions deploy lesson-end
+npx supabase functions deploy lesson-speak
 ```
+（新しいCLIでは各コマンドに `--remote` を付ける）
 Docker が無くて失敗する場合は、各コマンドに `--use-api` を付ける。
 
 ### 5. 認証の設定

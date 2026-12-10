@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { lessonStart, lessonChat, lessonEnd, formatLessonContext } from '../supabase/functions/_shared/handlers.ts';
+import { lessonStart, lessonChat, lessonEnd, lessonSpeak, formatLessonContext } from '../supabase/functions/_shared/handlers.ts';
 import { CONFIG } from '../supabase/functions/_shared/config.ts';
 import { budgetStatus, estimateCostJpy } from '../supabase/functions/_shared/budget.ts';
 import { AiError } from '../supabase/functions/_shared/ai.ts';
@@ -40,7 +40,10 @@ function makeEnv({ used = 0, recent = 0, profile = {}, lesson = null, aiTexts = 
     if (next instanceof Error) throw next;
     return { text: next, inputTokens: 1000, outputTokens: 200 };
   };
-  const deps = { repo, callModel, now: () => new Date('2026-12-10T05:00:00Z'), modelName: 'test-model' };
+  const ttsCalls = [];
+  const callTts = async (text) => { ttsCalls.push(text); return { audioBase64: 'QUJD', mimeType: 'audio/wav', inputTokens: 20, outputTokens: 200 }; };
+  calls.tts = ttsCalls;
+  const deps = { repo, callModel, callTts, now: () => new Date('2026-12-10T05:00:00Z'), modelName: 'test-model' };
   return { deps, calls, state };
 }
 const activeLesson = (over = {}) => ({ id: 'L1', language: 'th', status: 'active', turn_count: 3, context: { mistakes: [{ id: MID }] },
@@ -203,4 +206,27 @@ test('chat: AI提供元の429/503は ai_rate_limited（待てば直る）とし�
   const { deps } = makeEnv({ lesson: activeLesson(), aiTexts: [new AiError('ai_http_429', 429)] });
   const r = await lessonChat(deps, { lesson_id: 'L1', message: 'hi' });
   assert.equal(r.status, 503); assert.equal(r.body.error, 'ai_rate_limited');
+});
+
+// ---------- lesson-speak ----------
+test('speak: 正常系。音声を返し、利用量を記録（TTS単価）', async () => {
+  const { deps, calls } = makeEnv();
+  const r = await lessonSpeak(deps, { text: 'สวัสดีครับ' });
+  assert.equal(r.status, 200); assert.equal(r.body.audio, 'QUJD'); assert.equal(r.body.mime, 'audio/wav');
+  assert.equal(calls.usage[0].fn, 'lesson-speak');
+  assert.ok(calls.usage[0].usage.costJpy > 0);
+});
+test('speak: 予算超過はTTSを呼ばず 402（画面は端末の声に戻る）', async () => {
+  const { deps, calls } = makeEnv({ used: 3000 });
+  const r = await lessonSpeak(deps, { text: 'hi' });
+  assert.equal(r.status, 402); assert.equal(calls.tts.length, 0);
+});
+test('speak: 異常検知 429／空文字・長文は 400／TTS失敗は 502', async () => {
+  let e = makeEnv({ recent: 999 });
+  assert.equal((await lessonSpeak(e.deps, { text: 'hi' })).status, 429); assert.equal(e.calls.tts.length, 0);
+  e = makeEnv();
+  assert.equal((await lessonSpeak(e.deps, { text: ' ' })).status, 400);
+  assert.equal((await lessonSpeak(e.deps, { text: 'あ'.repeat(CONFIG.LIMITS.MAX_TTS_CHARS + 1) })).body.error, 'text_too_long');
+  e.deps.callTts = async () => { throw new AiError('ai_http_500', 500); };
+  assert.equal((await lessonSpeak(e.deps, { text: 'hi' })).status, 502);
 });

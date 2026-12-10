@@ -1,6 +1,6 @@
 // 3つのEdge Functionの本体ロジック。DB・AIは差し替え可能（テストでは偽物を渡す）。
-import { type CallModel, AiError } from './ai.ts';
-import { budgetStatus, estimateCostJpy, isRateLimited, monthStartIso, type BudgetStatus } from './budget.ts';
+import { type CallModel, type CallTts, AiError } from './ai.ts';
+import { budgetStatus, estimateCostJpy, estimateTtsCostJpy, isRateLimited, monthStartIso, type BudgetStatus } from './budget.ts';
 import { CONFIG } from './config.ts';
 import { buildApplyPayload, buildUnsummarizedPayload, plausibleAttempts, type ExistingMaps } from './lessonEnd.ts';
 import { parseJsonLoose, validate } from './jsonschema.ts';
@@ -37,7 +37,7 @@ export interface Repo {
   applyResult(id: string, payload: AnyRec): Promise<AnyRec>;
 }
 
-export interface Deps { repo: Repo; callModel: CallModel; now: () => Date; modelName: string }
+export interface Deps { repo: Repo; callModel: CallModel; callTts: CallTts; now: () => Date; modelName: string }
 export interface Reply { status: number; body: AnyRec }
 
 const reply = (status: number, body: AnyRec): Reply => ({ status, body });
@@ -218,4 +218,24 @@ export async function lessonEnd(d: Deps, body: AnyRec): Promise<Reply> {
       counts: { vocabulary: payload.vocabulary.length, grammar: payload.grammar.length, letters: payload.letters.length, mistakes: payload.mistakes.length },
       already_applied: !!res.already_applied });
   } catch { return reply(500, { error: 'save_failed' }); }
+}
+
+// ---------- lesson-speak（先生の返事を自然な声で読み上げる。費用は予算に合算） ----------
+export async function lessonSpeak(d: Deps, body: AnyRec): Promise<Reply> {
+  const text = typeof body?.text === 'string' ? body.text.trim() : '';
+  if (!text) return reply(400, { error: 'bad_request' });
+  if ([...text].length > CONFIG.LIMITS.MAX_TTS_CHARS) return reply(400, { error: 'text_too_long', max: CONFIG.LIMITS.MAX_TTS_CHARS });
+
+  const profile = await d.repo.getProfile();
+  const { block } = await gate(d, profile);
+  if (block) return block;                      // 予算超過・異常検知のときはAIを呼ばない（画面は端末の声に戻る）
+
+  let out;
+  try { out = await d.callTts(text); } catch (e) { return aiFail(e); }
+  const usage: Usage = { inputTokens: out.inputTokens, outputTokens: out.outputTokens,
+    costJpy: estimateTtsCostJpy(out.inputTokens, out.outputTokens) };
+  await d.repo.logUsage({ lessonId: null, fn: 'lesson-speak', model: CONFIG.TTS.model, usage, status: 'ok' });
+  const used = await d.repo.usageSince(monthStartIso(todayIn(CONFIG.TIMEZONE, d.now())));
+  const budget = budgetStatus(used, profile.monthly_budget_jpy ?? CONFIG.MONTHLY_BUDGET_JPY);
+  return reply(200, { audio: out.audioBase64, mime: out.mimeType, budget });
 }

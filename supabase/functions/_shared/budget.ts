@@ -10,6 +10,11 @@ export function estimateCostJpy(inputTokens: number, outputTokens: number): numb
   return Math.round(cost * 10_000) / 10_000;
 }
 
+export function estimateTtsCostJpy(inputTokens: number, outputTokens: number): number {
+  const p = CONFIG.PRICING_TTS_JPY_PER_MTOKENS;
+  return Math.round(((inputTokens * p.input + outputTokens * p.output) / 1_000_000) * 10_000) / 10_000;
+}
+
 export function budgetStatus(usedJpy: number, limitJpy: number): BudgetStatus {
   const [w1, w2] = CONFIG.BUDGET_WARN_LEVELS;
   const ratio = limitJpy > 0 ? usedJpy / limitJpy : 1;

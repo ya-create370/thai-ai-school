@@ -9,6 +9,14 @@ export const CONFIG = {
     temperature: 0.6,
   },
 
+  // 音声合成（TTS）。同じGeminiのキーで使う。失敗・予算上限時は画面側で端末の声に戻る
+  TTS: {
+    model: 'gemini-3.8-flash-tts',
+    voice: 'Kore',                       // 声の種類（Gemini prebuilt voice）。好みで変更可
+  },
+  // TTSの推定単価（円 / 100万トークン）。音声出力は高めなので安全側に置く。料金表で未確認のため要更新
+  PRICING_TTS_JPY_PER_MTOKENS: { input: 60, output: 3000 },
+
   // 推定費用の単価（円 / 100万トークン）。実際より少し高め（安全側）に置く。料金改定時は更新すること。
   PRICING_JPY_PER_MTOKENS: { input: 60, output: 450 },
 
@@ -23,13 +31,14 @@ export const CONFIG = {
     MAX_OUTPUT_TOKENS_END: 4000,         // 授業終了JSON
     MAX_CONTEXT_MESSAGES: 20,            // AIに渡す直近メッセージ数
     MAX_USER_MESSAGE_CHARS: 1000,
+    MAX_TTS_CHARS: 500,                  // 1回の読み上げ文字数の上限
     MAX_TRANSCRIPT_CHARS_FOR_END: 14000, // 授業終了時にAIへ渡す記録の上限（超過分は古い方を切る）
     CONTEXT_ITEMS: { vocabulary: 12, grammar: 4, letters: 4, mistakes: 6 },
     END_AI_ATTEMPTS: 2,                  // JSON検証に失敗したときの再試行を含む最大回数
   },
 
   // 異常検知: 短時間に呼び出しが集中したら一時停止
-  RATE_LIMIT: { MAX_CALLS: 12, WINDOW_SECONDS: 60 },
+  RATE_LIMIT: { MAX_CALLS: 30, WINDOW_SECONDS: 60 }, // 会話（返事＋読み上げ）で1往復2回を想定,
 
   TIMEZONE: 'Asia/Bangkok',
   TIMEZONE_OFFSET: '+07:00',            // 月の境目の計算用（夏時間なし）
