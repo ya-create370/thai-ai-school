@@ -4,7 +4,7 @@
 export const CONFIG = {
   AI: {
     provider: 'gemini',
-    model: 'gemini-2.5-flash',            // Flashクラス。差し替え可能
+    model: 'gemini-2.5-flash-lite',       // 2.5-flash は新規ユーザー提供終了。差し替え可能（3.5-flash は思考トークンの扱いの調整が必要）
     timeoutMs: 45_000,
     temperature: 0.6,
   },
