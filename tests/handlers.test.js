@@ -306,3 +306,11 @@ test('live-log: 不正な数値は丸める／終了済み・存在しない授�
   e = makeEnv({ lesson: null });
   assert.equal((await lessonLiveLog(e.deps, { lesson_id: 'L1', turns: [] })).status, 404);
 });
+
+test('授業の文脈: 復習候補に復習日が付き、先生の指示に忘却曲線と「発音を採点しない」が入る', async () => {
+  const txt = formatLessonContext({ vocabulary: [{ term: 'ก', reading: 'gor', meaning: 'k', mastery: 2, next_review_date: '2026-12-01' }] });
+  assert.ok(txt.includes('復習日2026-12-01') && txt.includes('忘却曲線'));
+  const { deps, calls } = makeEnv({ lesson: liveLesson() });
+  await lessonLiveToken(deps, { lesson_id: 'L1' });
+  assert.ok(calls.live[0].system.includes('評価も指摘もしない'));
+});

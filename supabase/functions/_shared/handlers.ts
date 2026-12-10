@@ -76,10 +76,11 @@ const aiFail = (e: unknown): Reply => {
 export function formatLessonContext(raw: Partial<StartContext>): string {
   const c: StartContext = { vocabulary: [], grammar: [], letters: [], mistakes: [], next_plan: '', last_summary: '', ...raw };
   const lines: string[] = [];
+  const due = (x: AnyRec) => (x.next_review_date ? `・復習日${x.next_review_date}` : '');
   const fmt = (title: string, items: string[]) => { if (items.length) lines.push(`### ${title}`, ...items); };
-  fmt('復習候補（語彙）', c.vocabulary.map((v) => `- ${v.term}（${v.reading || '-'}）= ${v.meaning} [習得度${v.mastery}]`));
-  fmt('復習候補（文法）', c.grammar.map((g) => `- ${g.pattern}: ${g.explanation} [習得度${g.mastery}]`));
-  fmt('復習候補（文字）', c.letters.map((l) => `- ${l.symbol}（${l.reading || '-'}） [習得度${l.mastery}]`));
+  fmt('復習候補（語彙）※忘却曲線に沿って復習日が来た項目。古い順', c.vocabulary.map((v) => `- ${v.term}（${v.reading || '-'}）= ${v.meaning} [習得度${v.mastery}${due(v)}]`));
+  fmt('復習候補（文法）', c.grammar.map((g) => `- ${g.pattern}: ${g.explanation} [習得度${g.mastery}${due(g)}]`));
+  fmt('復習候補（文字）', c.letters.map((l) => `- ${l.symbol}（${l.reading || '-'}） [習得度${l.mastery}${due(l)}]`));
   fmt('再テスト対象の誤答', c.mistakes.map((m) => `- [id:${m.id}] 問題: ${m.question} / 正解: ${m.correct_answer} / 分類: ${m.category}`));
   if (c.last_summary) lines.push('### 前回の授業の要約', c.last_summary);
   if (c.next_plan) lines.push('### 前回決めた次回計画', c.next_plan);

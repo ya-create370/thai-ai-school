@@ -42,9 +42,9 @@ export function createRepo(sb: Sb, userId: string): Repo {
         sb.from(table).select(cols).eq('language', language).lte('next_review_date', today)
           .order('next_review_date', { ascending: true }).limit(limit);
       const [v, g, l, m, ls] = await Promise.all([
-        due('vocabulary', 'term,reading,meaning,mastery', n.vocabulary),
-        due('grammar', 'pattern,explanation,mastery', n.grammar),
-        due('letters', 'symbol,reading,mastery', n.letters),
+        due('vocabulary', 'term,reading,meaning,mastery,next_review_date', n.vocabulary),
+        due('grammar', 'pattern,explanation,mastery,next_review_date', n.grammar),
+        due('letters', 'symbol,reading,mastery,next_review_date', n.letters),
         sb.from('mistakes').select('id,question,correct_answer,category').eq('language', language)
           .in('retest_result', ['pending', 'wrong']).order('created_at', { ascending: false }).limit(n.mistakes),
         sb.from('learning_state').select('next_plan,last_summary').eq('language', language).maybeSingle(),
