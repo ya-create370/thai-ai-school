@@ -24,13 +24,14 @@ export async function startLive({ token, model, bargeIn = false }, handlers) {
   const ws = new WebSocket(`${WS_BASE}?access_token=${encodeURIComponent(token)}`);
   let closed = false, ready = false;
   let userText = '', modelText = '';
-  let sources = [], nextTime = 0, speakingUntil = 0;
+  let sources = [], nextTime = 0, speakingUntil = 0, lastVoiceAt = 0, awaiting = false;
 
   const state = (s) => handlers.onState?.(s);
   const stopPlayback = () => { for (const s of sources) { try { s.stop(); } catch { /* 再生済み */ } } sources = []; nextTime = 0; speakingUntil = 0; };
-  const isPlaying = () => ctx.currentTime < speakingUntil + 0.25;
+  const isPlaying = () => ctx.currentTime < speakingUntil + 0.1;
 
   function play(b64) {
+    if (awaiting && lastVoiceAt) { awaiting = false; handlers.onLatency?.(Date.now() - lastVoiceAt); }
     const bin = atob(b64); const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
     const f = pcm16ToFloat(bytes);
@@ -50,6 +51,8 @@ export async function startLive({ token, model, bargeIn = false }, handlers) {
   proc.onaudioprocess = (e) => {
     if (!ready || closed || ws.readyState !== 1) return;
     if (!bargeIn && isPlaying()) return;
+    const d0 = e.inputBuffer.getChannelData(0); let sum = 0; for (let i = 0; i < d0.length; i += 8) sum += d0[i] * d0[i];
+    if (Math.sqrt(sum / (d0.length / 8)) > 0.02) { lastVoiceAt = Date.now(); awaiting = true; }   // 最後に声が出た時刻（遅れの計測用）
     const pcm = floatToPcm16(downsample(new Float32Array(e.inputBuffer.getChannelData(0)), ctx.sampleRate, IN_RATE));
     ws.send(JSON.stringify({ realtimeInput: { audio: { data: bytesToB64(pcm), mimeType: `audio/pcm;rate=${IN_RATE}` } } }));
   };

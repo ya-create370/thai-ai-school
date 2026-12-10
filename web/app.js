@@ -410,7 +410,7 @@ function renderLesson() {
   const liveStatus = h('p', { class: 'muted live-status', role: 'status' });
   const bargeBtn = h('button', { type: 'button', class: 'chip-btn', 'aria-pressed': String(!!store.get('v_barge')) }, t('live.barge'));
   bargeBtn.addEventListener('click', () => { const v = !store.get('v_barge'); store.set('v_barge', v); bargeBtn.setAttribute('aria-pressed', String(v)); });
-  let live = null, pendingLog = [], logging = false;
+  let live = null, pendingLog = [], logging = false, lastLag = '';
   let liveUserBubble = null, liveModelBubble = null;
   const bubbleText = (b) => b.querySelector('.bubble');
   const ensureBubble = (role, text) => {
@@ -450,7 +450,8 @@ function renderLesson() {
     const started = Date.now();
     try {
       live = await startLive({ token: r.body.token, model: r.body.model, bargeIn: !!store.get('v_barge') }, {
-        onState: (st) => { liveStatus.textContent = t(`live.${st}`); },
+        onState: (st) => { liveStatus.textContent = t(`live.${st}`) + (lastLag ? ` ${t('live.lag', { s: lastLag })}` : ''); },
+        onLatency: (ms) => { lastLag = (ms / 1000).toFixed(1); },
         onUser: (text) => ensureBubble('user', text),
         onModel: (text) => ensureBubble('model', text),
         onTurn: (turn) => {

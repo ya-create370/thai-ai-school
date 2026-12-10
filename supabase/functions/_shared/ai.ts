@@ -114,6 +114,9 @@ export const createLiveToken: CreateLiveToken = async ({ system, expireSeconds }
           speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: CONFIG.LIVE.voice } } } },
         systemInstruction: { parts: [{ text: system }] },
         inputAudioTranscription: {}, outputAudioTranscription: {},
+        // 話し終わりの判定を速くする（既定は約0.8秒の無音待ち）
+        realtimeInputConfig: { automaticActivityDetection: { silenceDurationMs: CONFIG.LIVE.SILENCE_MS,
+          endOfSpeechSensitivity: 'END_SENSITIVITY_HIGH', startOfSpeechSensitivity: 'START_SENSITIVITY_HIGH' } },
       },
     }),
   });
