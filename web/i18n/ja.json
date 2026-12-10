@@ -138,5 +138,6 @@
   "live.lag": "（前の応答 {s}秒）",
   "voice.settings": "音声の設定",
   "live.mic_level": "マイクの音量",
-  "live.example": "標準の声でお手本："
+  "live.example": "標準の声でお手本：",
+  "home.greeting_target": "สวัสดีครับ"
 }

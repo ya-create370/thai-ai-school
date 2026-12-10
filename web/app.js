@@ -68,7 +68,7 @@ function budgetBanner(b) {
 function shell(active, ...content) {
   const tab = (id, label) => h('button', { class: id === active ? 'active' : '', onclick: () => go(id) }, label);
   return [
-    h('header', { class: 'top' }, h('h1', {}, t('app.name'))),
+    h('header', { class: 'top' }, h('img', { class: 'brand-mark', src: 'icons/icon-192.png', alt: '', width: 32, height: 32 }), h('h1', {}, t('app.name'))),
     h('main', {}, ...content),
     h('nav', { class: 'tabs' }, tab('home', t('nav.home')), tab('karte', t('nav.karte')), tab('settings', t('nav.settings'))),
   ];
@@ -135,22 +135,27 @@ async function renderHome() {
     onclick: () => (active.data ? resumeLesson(active.data.id) : startLesson()) },
     active.data ? t('home.resume') : t('home.start'));
 
+  const startCard = h('section', { class: 'hero' },
+    h('p', { class: 'hero-th', lang: p.target_language }, t('home.greeting_target')),
+    h('p', { class: 'hero-lead' }, t('home.greeting')),
+    startBtn);
   mount(...shell('home',
     pending && h('div', { class: 'banner warn90', role: 'alert' },
       h('b', {}, t('home.pending_title')), h('p', {}, t('home.pending_body')),
       h('button', { onclick: () => endLesson(pending.lesson_id) }, t('common.retry'))),
     budgetBanner({ level }),
-    h('p', { class: 'lead' }, t('home.greeting')),
-    h('div', { class: 'stats' },
-      stat(ls.data?.lesson_count, t('home.stat.lessons')),
-      stat((due1.count ?? 0) + (due2.count ?? 0) + (due3.count ?? 0), t('home.stat.due')),
-      stat(mis.count, t('home.stat.mistakes'))),
-    h('section', { class: 'card' }, h('h2', {}, t('home.next_plan')),
-      h('p', { class: 'pre' }, ls.data?.next_plan || t('home.no_plan'))),
-    startBtn,
-    h('section', { class: 'card' }, h('h2', {}, t('budget.title')),
-      h('div', { class: 'meter' }, h('i', { class: level, style: `width:${Math.min(100, Math.round(ratio * 100))}%` })),
-      h('p', { class: 'muted' }, t('budget.used', { used: Math.round(usedJpy), limit })))));
+    h('div', { class: 'home-grid' },
+      h('div', { class: 'home-main' }, startCard,
+        h('section', { class: 'card' }, h('h2', {}, t('home.next_plan')),
+          h('p', { class: 'pre' }, ls.data?.next_plan || t('home.no_plan')))),
+      h('div', { class: 'home-side' },
+        h('div', { class: 'stats' },
+          stat(ls.data?.lesson_count, t('home.stat.lessons')),
+          stat((due1.count ?? 0) + (due2.count ?? 0) + (due3.count ?? 0), t('home.stat.due')),
+          stat(mis.count, t('home.stat.mistakes'))),
+        h('section', { class: 'card' }, h('h2', {}, t('budget.title')),
+          h('div', { class: 'meter' }, h('i', { class: level, style: `width:${Math.min(100, Math.round(ratio * 100))}%` })),
+          h('p', { class: 'muted' }, t('budget.used', { used: Math.round(usedJpy), limit })))))));
 }
 
 /* ---------- 授業 ---------- */
