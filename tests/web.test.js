@@ -66,3 +66,11 @@ test('manifest と SW: 必須項目・API通信を横取りしない', () => {
   const sw = rd('web/sw.js');
   assert.ok(sw.includes('url.origin !== self.location.origin'));
 });
+
+test('聞き取り言語の自動切替: 先生が学習言語での返答を求めたときだけマッチする', () => {
+  const re = new RegExp(ja['voice.target_cue'].replace('{lang}', 'タイ語'));
+  assert.ok(re.test('「さようなら」を意味するタイ語を言ってみてください'.replace('タイ語を', 'タイ語を')));
+  assert.ok(re.test('タイ語で言ってみてください'));
+  assert.ok(!re.test('「สวัสดี」の意味は何でしたか？'));
+  assert.ok(!re.test('今日の授業を始めましょう'));
+});

@@ -161,7 +161,7 @@ function bubble(role, text) {
 /* ---------- 音声（ブラウザ標準。追加費用なし） ---------- */
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 const V = {
-  rec: null, listening: false, speakTarget: true,
+  rec: null, listening: false, speakTarget: false, langManual: false,   // 既定は母語で聞き取る
   autoRead: store.get('v_autoread') ?? true, hands: store.get('v_hands') ?? false,
   cloud: store.get('v_cloud') ?? true, warnedFallback: false,
 };
@@ -326,10 +326,19 @@ function renderLesson() {
     catch { err.textContent = t('voice.error'); }
   }
   micBtn.addEventListener('click', () => { unlockSpeech(); V.listening ? stopListening() : startListening(); });
-  langBtn.addEventListener('click', () => { V.speakTarget = !V.speakTarget; showLang(); if (V.listening) { stopListening(); startListening(); } });
+  langBtn.addEventListener('click', () => { V.speakTarget = !V.speakTarget; V.langManual = true; showLang(); if (V.listening) { stopListening(); startListening(); } });
   showLang();
   const replyDone = () => { if (V.hands) startListening(); };
-  const readReply = (text) => { if (V.autoRead) speak(text, replyDone); else replyDone(); };
+  // 先生が学習言語での返答を求めたときだけ、聞き取りを学習言語に切り替える（手動で切り替えたら手動を優先）
+  const pickLang = (text) => {
+    if (V.langManual) return;
+    const name = t(`lang.${S.profile.target_language}`).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    V.speakTarget = new RegExp(t('voice.target_cue', { lang: name })).test(text);
+    showLang();
+  };
+  const readReply = (text) => {
+    pickLang(text);
+    if (V.autoRead) speak(text, replyDone); else replyDone(); };
   async function send(e) {
     e.preventDefault();
     const text = input.value.trim();
