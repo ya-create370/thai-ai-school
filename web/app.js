@@ -169,7 +169,10 @@ const nativeSpeech = () => cfg.SPEECH?.[S.profile?.native_language] || { lang: '
 const voiceFor = (lang) => {
   const vs = window.speechSynthesis?.getVoices?.() || [];
   const base = lang.split('-')[0];
-  return vs.find((v) => v.lang === lang) || vs.find((v) => v.lang.replace('_', '-').startsWith(base));
+  const cands = vs.filter((v) => v.lang.replace('_', '-') === lang || v.lang.replace('_', '-').startsWith(base));
+  // 高品質の声（Premium / Enhanced / Siri / 拡張）を優先し、ネットワーク音声より端末内の声を選ぶ
+  const score = (v) => (/premium|enhanced|siri|拡張|プレミアム/i.test(v.name) ? 4 : 0) + (v.localService ? 1 : 0) + (v.lang.replace('_', '-') === lang ? 1 : 0);
+  return cands.sort((a, b) => score(b) - score(a))[0];
 };
 function unlockSpeech() {   // iOS はユーザー操作の中で最初の発話を行う必要がある
   try { if ('speechSynthesis' in window) window.speechSynthesis.speak(new SpeechSynthesisUtterance('')); } catch { /* 未対応でも続行 */ }
