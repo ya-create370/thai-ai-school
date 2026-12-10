@@ -118,5 +118,15 @@ export async function startLive({ token, model, bargeIn = false, prepared }, han
   return {
     mute: (b) => { muted = !!b; },                                                    // 端末の声（お手本）を再生している間はマイクを送らない
     whenIdle: (cb) => setTimeout(() => { if (!closed) cb(); }, Math.max(0, (speakingUntil - ctx.currentTime) * 1000) + 150),   // 先生の声が終わってから呼ぶ
+    // 録音済みの音声（wav等）を、Liveと同じ音声経路で再生する。iPhoneは、マイクを開いたままだと端末の読み上げが鳴らないことがあるため
+    playBuffer: async (ab) => {
+      const buf = await ctx.decodeAudioData(ab.slice(0));
+      await new Promise((resolve) => {
+        const src = ctx.createBufferSource(); src.buffer = buf; src.connect(ctx.destination);
+        const guard = setTimeout(resolve, buf.duration * 1000 + 800);
+        src.onended = () => { clearTimeout(guard); resolve(); };
+        src.start();
+      });
+    },
     stop: () => { if (userText || modelText || lastUsage) flushTurn(lastUsage); finish('user'); } };
 }

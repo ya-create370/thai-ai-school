@@ -95,10 +95,10 @@ export const callTranscribe: CallTranscribe = async ({ audioBase64, mime, prompt
   return { text, inputTokens: Number(u.promptTokenCount ?? 0), outputTokens: Number(u.candidatesTokenCount ?? 0) };
 };
 
-export type CreateLiveToken = (a: { system: string; expireSeconds: number; languageCode?: string }) => Promise<{ token: string }>;
+export type CreateLiveToken = (a: { system: string; expireSeconds: number; languageCode?: string; hearCodes?: string[] }) => Promise<{ token: string }>;
 
 /** ブラウザ用の一時トークンを発行する。モデル・声・先生の指示文はトークンに固定し、ブラウザ側では変えられない。 */
-export const createLiveToken: CreateLiveToken = async ({ system, expireSeconds, languageCode }) => {
+export const createLiveToken: CreateLiveToken = async ({ system, expireSeconds, languageCode, hearCodes }) => {
   const key = Deno.env.get('GEMINI_API_KEY');
   if (!key) throw new AiError('missing_api_key', 500);
   const now = Date.now();
@@ -113,7 +113,8 @@ export const createLiveToken: CreateLiveToken = async ({ system, expireSeconds, 
         generationConfig: { responseModalities: ['AUDIO'],
           speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: CONFIG.LIVE.voice } }, ...(languageCode ? { languageCode } : {}) } },
         systemInstruction: { parts: [{ text: system }] },
-        inputAudioTranscription: {}, outputAudioTranscription: {},
+        // 聞き取る言語を母語・学習言語に限る（タイ語がベトナム語などに聞こえる誤認の対策）
+        inputAudioTranscription: hearCodes?.length ? { languageCodes: hearCodes } : {}, outputAudioTranscription: {},
         // 話し終わりの判定を速くする（既定は約0.8秒の無音待ち）
         realtimeInputConfig: { automaticActivityDetection: { silenceDurationMs: CONFIG.LIVE.SILENCE_MS,
           endOfSpeechSensitivity: 'END_SENSITIVITY_HIGH', startOfSpeechSensitivity: 'START_SENSITIVITY_HIGH' } },

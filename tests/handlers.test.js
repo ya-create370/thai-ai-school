@@ -327,3 +327,9 @@ test('live-token: 先生の話す言語を母語に固定し、母語以外で�
   assert.equal(calls.live[0].languageCode, 'ja-JP');
   assert.ok(calls.live[0].system.includes('韓国語') && calls.live[0].system.includes('日本語で始める'));
 });
+
+test('live-token: 聞き取る言語を母語・学習言語に限る', async () => {
+  const { deps, calls } = makeEnv({ lesson: liveLesson() });
+  await lessonLiveToken(deps, { lesson_id: 'L1' });
+  assert.deepEqual(calls.live[0].hearCodes, ['ja-JP', 'th-TH']);
+});

@@ -441,18 +441,28 @@ function renderLesson() {
       window.speechSynthesis.speak(u);
     } catch { finish(); }
   };
+  // お手本の音声を取得（標準のタイ語音声。先に取りに行き、先生の声が終わるまでに用意する）
+  const exampleBytes = (seg) => cloudAudioUrl(seg).then((u) => fetch(u)).then((r) => r.arrayBuffer()).catch(() => null);
+  const playExample = async (seg, job) => {
+    const buf = await (job || exampleBytes(seg));
+    if (buf && live) { try { await live.playBuffer(buf); return; } catch { /* 端末の声に切り替え */ } }
+    await new Promise((res) => speakExample(seg, res));
+  };
   function playExamples(segs) {
     if (!live || !segs.length) return;
     live.mute(true);
+    const jobs = segs.map((seg) => exampleBytes(seg));
     const unmute = () => live?.mute(false);
-    const next = (i) => { if (!live || i >= segs.length) { unmute(); return; } speakExample(segs[i], () => setTimeout(() => next(i + 1), 250)); };
-    live.whenIdle(() => next(0));
-    setTimeout(unmute, 25000);          // 何があっても25秒後にはマイクを戻す
+    live.whenIdle(async () => {
+      for (let i = 0; i < segs.length && live; i++) { await playExample(segs[i], jobs[i]); await new Promise((r) => setTimeout(r, 250)); }
+      unmute();
+    });
+    setTimeout(unmute, 30000);          // 何があっても30秒後にはマイクを戻す
   }
   function exampleChips(bubbleEl, segs) {
     if (!bubbleEl || !segs.length) return;
     (bubbleEl.querySelector('.bubble') || bubbleEl).append(h('div', { class: 'examples' }, h('span', { class: 'muted' }, t('live.example')),
-      segs.map((seg) => h('button', { type: 'button', class: 'chip-btn', onclick: () => { stopSpeaking(); speakExample(seg); } }, `🔊 ${seg}`))));
+      segs.map((seg) => h('button', { type: 'button', class: 'chip-btn', onclick: () => { stopSpeaking(); playExample(seg); } }, `🔊 ${seg}`))));
   }
   async function flushLiveLog() {                       // 保存に失敗した分は残し、次の機会に再送する
     if (logging || !pendingLog.length) return;
