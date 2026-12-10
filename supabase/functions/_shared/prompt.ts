@@ -25,7 +25,7 @@ export function buildSystemPrompt(a: { native: string; target: string; profileSu
 
 export function buildLivePrompt(a: { native: string; target: string; profileSummary: string; lessonContext: string; recent: string }): string {
   const base = buildSystemPrompt(a);
-  const live = fill(PROMPTS['live'], { TARGET_LANGUAGE_NAME: LANGUAGE_NAMES[a.target] ?? a.target }).trim();
+  const live = fill(PROMPTS['live'], { TARGET_LANGUAGE_NAME: LANGUAGE_NAMES[a.target] ?? a.target, NATIVE_LANGUAGE_NAME: LANGUAGE_NAMES[a.native] ?? a.native }).trim();
   const recent = a.recent ? `\n\n## ここまでの会話（文字での授業の続きから音声会話に切り替えた場合）\n${a.recent}` : '';
   return `${base}\n\n${live}${recent}`;
 }

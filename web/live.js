@@ -38,7 +38,7 @@ export async function startLive({ token, model, bargeIn = false, prepared }, han
   ctx.onstatechange = () => { if (ctx.state === 'suspended' || ctx.state === 'interrupted') ctx.resume?.(); };
 
   const ws = new WebSocket(`${WS_BASE}?access_token=${encodeURIComponent(token)}`);
-  let closed = false, ready = false, muted = false;
+  let closed = false, ready = false, muted = false, lastMsgAt = Date.now(), speakingState = false;
   let userText = '', modelText = '';
   let sources = [], nextTime = 0, speakingUntil = 0, lastVoiceAt = 0, awaiting = false;
 
@@ -53,10 +53,10 @@ export async function startLive({ token, model, bargeIn = false, prepared }, han
     const f = pcm16ToFloat(bytes);
     const buf = ctx.createBuffer(1, f.length, OUT_RATE); buf.copyToChannel(f, 0);
     const src = ctx.createBufferSource(); src.buffer = buf; src.connect(ctx.destination);
-    nextTime = Math.max(ctx.currentTime + 0.03, nextTime);
+    if (nextTime < ctx.currentTime + 0.02) nextTime = ctx.currentTime + 0.2;   // 途切れた（または最初）ときは少しためてから再生。モバイル回線の揺れで止まらないように
     src.start(nextTime); nextTime += buf.duration; speakingUntil = nextTime;
     sources.push(src); src.onended = () => { sources = sources.filter((x) => x !== src); };
-    state('speaking');
+    state('speaking'); speakingState = true;
   }
 
   // マイク → 16kHz PCM → 送信。先生が話している間は送らない（スピーカーの音の回り込みで先生の話が遮られるのを防ぐ）。
@@ -87,6 +87,7 @@ export async function startLive({ token, model, bargeIn = false, prepared }, han
 
   ws.onopen = () => { state('connecting'); ws.send(JSON.stringify({ setup: { model: `models/${model}` } })); };
   ws.onmessage = async (ev) => {
+    lastMsgAt = Date.now();
     let m; try { m = JSON.parse(typeof ev.data === 'string' ? ev.data : await ev.data.text()); } catch { return; }
     if (m.setupComplete) { ready = true; state('listening'); handlers.onReady?.(); }
     if (m.usageMetadata) lastUsage = m.usageMetadata;
@@ -95,9 +96,17 @@ export async function startLive({ token, model, bargeIn = false, prepared }, han
     if (sc.inputTranscription?.text) { userText += sc.inputTranscription.text; handlers.onUser?.(cleanTranscript(userText)); }
     if (sc.outputTranscription?.text) { modelText += sc.outputTranscription.text; handlers.onModel?.(cleanTranscript(modelText)); }
     for (const p of sc.modelTurn?.parts || []) if (p.inlineData?.data) play(p.inlineData.data);
-    if (sc.turnComplete) { const u = lastUsage; lastUsage = null; flushTurn(u); state('listening'); }
+    if (sc.turnComplete) { const u = lastUsage; lastUsage = null; flushTurn(u); speakingState = false; state('listening'); }
   };
+  // 見張り: 返事の途中で通信が6秒止まったら、固まったままにせず聞く状態へ戻す（再生が終わっていることが条件）
+  const watchdog = setInterval(() => {
+    if (closed) return;
+    if (speakingState && !isPlaying() && Date.now() - lastMsgAt > 6000) {
+      speakingState = false; if (userText || modelText || lastUsage) flushTurn(lastUsage); lastUsage = null; state('listening');
+    }
+  }, 1500);
   const finish = (reason) => {
+    clearInterval(watchdog);
     if (closed) return; closed = true;
     try { proc.onaudioprocess = null; src.disconnect(); proc.disconnect(); mute.disconnect(); } catch { /* 切断済み */ }
     try { stream.getTracks().forEach((t) => t.stop()); } catch { /* 停止済み */ }

@@ -279,7 +279,7 @@ export async function lessonLiveToken(d: Deps, body: AnyRec): Promise<Reply> {
     profileSummary: profile.profile_summary, lessonContext: formatLessonContext(lesson.context as unknown as StartContext),
     recent: transcriptToText(lesson.transcript.slice(-CONFIG.LIMITS.MAX_CONTEXT_MESSAGES), 3000) });
   let out;
-  try { out = await d.createLiveToken({ system, expireSeconds: CONFIG.LIVE.MAX_SESSION_SECONDS }); }
+  try { out = await d.createLiveToken({ system, expireSeconds: CONFIG.LIVE.MAX_SESSION_SECONDS, languageCode: CONFIG.LIVE.LOCALES[profile.native_language] }); }
   catch (e) { return aiFail(e); }
   return reply(200, { token: out.token, model: CONFIG.LIVE.model, max_seconds: CONFIG.LIVE.MAX_SESSION_SECONDS, budget });
 }

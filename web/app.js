@@ -437,7 +437,7 @@ function renderLesson() {
   }
   function exampleChips(bubbleEl, segs) {
     if (!bubbleEl || !segs.length) return;
-    bubbleEl.append(h('div', { class: 'examples' }, h('span', { class: 'muted' }, t('live.example')),
+    (bubbleEl.querySelector('.bubble') || bubbleEl).append(h('div', { class: 'examples' }, h('span', { class: 'muted' }, t('live.example')),
       segs.map((seg) => h('button', { type: 'button', class: 'chip-btn', onclick: () => { stopSpeaking(); speakExample(seg); } }, `🔊 ${seg}`))));
   }
   async function flushLiveLog() {                       // 保存に失敗した分は残し、次の機会に再送する

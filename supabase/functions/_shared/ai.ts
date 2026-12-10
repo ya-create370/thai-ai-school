@@ -95,10 +95,10 @@ export const callTranscribe: CallTranscribe = async ({ audioBase64, mime, prompt
   return { text, inputTokens: Number(u.promptTokenCount ?? 0), outputTokens: Number(u.candidatesTokenCount ?? 0) };
 };
 
-export type CreateLiveToken = (a: { system: string; expireSeconds: number }) => Promise<{ token: string }>;
+export type CreateLiveToken = (a: { system: string; expireSeconds: number; languageCode?: string }) => Promise<{ token: string }>;
 
 /** ブラウザ用の一時トークンを発行する。モデル・声・先生の指示文はトークンに固定し、ブラウザ側では変えられない。 */
-export const createLiveToken: CreateLiveToken = async ({ system, expireSeconds }) => {
+export const createLiveToken: CreateLiveToken = async ({ system, expireSeconds, languageCode }) => {
   const key = Deno.env.get('GEMINI_API_KEY');
   if (!key) throw new AiError('missing_api_key', 500);
   const now = Date.now();
@@ -111,7 +111,7 @@ export const createLiveToken: CreateLiveToken = async ({ system, expireSeconds }
       bidiGenerateContentSetup: {
         model: `models/${CONFIG.LIVE.model}`,
         generationConfig: { responseModalities: ['AUDIO'],
-          speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: CONFIG.LIVE.voice } } } },
+          speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: CONFIG.LIVE.voice } }, ...(languageCode ? { languageCode } : {}) } },
         systemInstruction: { parts: [{ text: system }] },
         inputAudioTranscription: {}, outputAudioTranscription: {},
         // 話し終わりの判定を速くする（既定は約0.8秒の無音待ち）

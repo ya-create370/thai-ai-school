@@ -320,3 +320,10 @@ test('音声会話の指示に「学習言語の語は学習言語の発音で�
   await lessonLiveToken(deps, { lesson_id: 'L1' });
   assert.ok(calls.live[0].system.includes('タイ語の発音') && calls.live[0].system.includes('カタカナ語'));
 });
+
+test('live-token: 先生の話す言語を母語に固定し、母語以外で話さない指示が入る', async () => {
+  const { deps, calls } = makeEnv({ lesson: liveLesson() });
+  await lessonLiveToken(deps, { lesson_id: 'L1' });
+  assert.equal(calls.live[0].languageCode, 'ja-JP');
+  assert.ok(calls.live[0].system.includes('韓国語') && calls.live[0].system.includes('日本語で始める'));
+});

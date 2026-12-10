@@ -22,6 +22,8 @@ export const CONFIG = {
   LIVE: {
     model: 'gemini-4-live',              // 実測: 話し終わりから約0.7秒で声が返る。差し替え可能
     voice: 'Aoede',
+    // 先生が話す言語を母語に固定する（自動判定だと、タイ語＋雑音で韓国語などに取り違えた）。母語コード→音声のロケール
+    LOCALES: { ja: 'ja-JP', th: 'th-TH', en: 'en-US' } as Record<string, string>,
     SILENCE_MS: 450,                     // 話し終わりと判定する無音の長さ。短いほど速いが、考え中に遮られやすい
     MAX_SESSION_SECONDS: 600,            // トークンの有効期限＝1回の接続の最大時間（予算の暴走防止）
     MAX_LOG_TURNS: 6,                    // lesson-live-log 1回で保存できるターン数
