@@ -97,7 +97,7 @@ export function bytesToB64(bytes) {
  * 話し終わりの検知（無音で確定）。chunkごとの音量(RMS)を feed に渡す。
  * 戻り値の state: 'waiting'（まだ話していない）| 'speaking' | 'end'（話し終わり）| 'timeout'（何も話されなかった）
  */
-export function makeVad({ chunkSec, calibrateSec = 0.3, minThreshold = 0.012, silenceSec = 1.2, maxSpeechSec = 25, maxWaitSec = 10, minSpeechSec = 0.25 }) {
+export function makeVad({ chunkSec, calibrateSec = 0.3, minThreshold = 0.012, silenceSec = 0.9, maxSpeechSec = 25, maxWaitSec = 10, minSpeechSec = 0.25 }) {
   let elapsed = 0, baseSum = 0, baseN = 0, threshold = minThreshold, speaking = false, speech = 0, silence = 0, spoke = 0;
   return {
     get speaking() { return speaking; },
@@ -112,4 +112,19 @@ export function makeVad({ chunkSec, calibrateSec = 0.3, minThreshold = 0.012, si
       return speaking ? 'speaking' : 'waiting';
     },
   };
+}
+
+/** 読み上げ用に、文の区切りで短いまとまりに分ける（最初の音声を早く出すため）。最大 maxParts 個。 */
+export function chunkForTts(text, maxChars = 110, maxParts = 4) {
+  const sentences = String(text).split(/(?<=[。！？!?\n])/).map((x) => x.trim()).filter(Boolean);
+  const total = sentences.join('').length;
+  const limit = Math.max(maxChars, Math.ceil(total / maxParts));
+  const out = [];
+  let cur = '';
+  for (const s of sentences) {
+    if (cur && (cur + s).length > limit) { out.push(cur); cur = s; } else cur += (cur ? ' ' : '') + s;
+  }
+  if (cur) out.push(cur);
+  while (out.length > maxParts) { const last = out.pop(); out[out.length - 1] += ' ' + last; }   // 個数の上限を必ず守る
+  return out;
 }

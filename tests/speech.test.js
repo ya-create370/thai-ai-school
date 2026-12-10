@@ -59,9 +59,9 @@ test('VAD: 話して無音が続くと end／何も話さないと timeout／雑
   for (let i = 0; i < 5; i++) s = v.feed(0.001);          // 校正（静か）
   for (let i = 0; i < 10; i++) s = v.feed(0.1);           // 話す
   assert.equal(s, 'speaking');
-  for (let i = 0; i < 11; i++) s = v.feed(0.001);         // 無音 1.1秒
+  for (let i = 0; i < 8; i++) s = v.feed(0.001);          // 無音 0.8秒
   assert.equal(s, 'speaking');
-  s = v.feed(0.001); s = v.feed(0.001);                    // 1.2秒を超える
+  s = v.feed(0.001); s = v.feed(0.001);                    // 0.9秒を超える
   assert.equal(s, 'end');
   v = makeVad({ chunkSec: c, maxWaitSec: 2 }); s = 'waiting';
   for (let i = 0; i < 30; i++) { s = v.feed(0.002); if (s === 'timeout') break; }
@@ -73,4 +73,14 @@ test('VAD: 短すぎる音（0.25秒未満）では確定しない', () => {
   v.feed(0.2);                                              // 0.1秒だけ音
   let s; for (let i = 0; i < 20; i++) s = v.feed(0.001);
   assert.notEqual(s, 'end');
+});
+
+import { chunkForTts } from '../web/speech.js';
+test('chunkForTts: 文の区切りで分け、最大個数を超えない／短い文は1つにまとめる', () => {
+  assert.deepEqual(chunkForTts('はい。そうです。'), ['はい。 そうです。']);
+  const long = Array.from({ length: 12 }, (_, i) => `これは${i}番目のとても長めの文章です。`.repeat(2)).join('');
+  const parts = chunkForTts(long);
+  assert.ok(parts.length <= 4 && parts.length >= 2);
+  assert.equal(parts.join('').replace(/\s/g, ''), long.replace(/\s/g, ''), '内容が欠けない');
+  assert.deepEqual(chunkForTts(''), []);
 });

@@ -1,5 +1,5 @@
 // 個人専属AIタイ語スクール PWA（ビルド工程なし）。画面の文言はすべて i18n/*.json から読む。
-import { cleanForSpeech, splitByScript, toPlayable } from './speech.js';
+import { chunkForTts, cleanForSpeech, splitByScript, toPlayable } from './speech.js';
 import { canRecord, closeMic, openMic, recordUtterance } from './recorder.js';
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
 
@@ -233,19 +233,26 @@ async function speak(text, onDone) {
   const my = speakToken;
   const clean = cleanForSpeech(text).slice(0, 500);
   if (V.cloud && clean) {
-    try {
-      const url = await cloudAudioUrl(clean);
+    // 文ごとに分け、音声を並列で作りながら先頭から順に再生する（最初の音が出るまでを短くする）
+    const chunks = chunkForTts(clean);
+    const urls = chunks.map((c) => cloudAudioUrl(c).catch(() => null));
+    for (let i = 0; i < chunks.length; i++) {
+      const url = await urls[i];
       if (my !== speakToken) return true;       // 途中で止められた
-      await playUrl(url);
-      if (my === speakToken) onDone?.();
-      return true;
-    } catch {
-      if (my !== speakToken) return true;
-      if (!V.warnedFallback) {                  // 予算上限・混雑・通信失敗など: 端末の声に戻す（初回だけ知らせる）
-        V.warnedFallback = true;
-        const e = document.querySelector('.composer .error'); if (e) e.textContent = t('voice.cloud_fallback');
+      try {
+        if (!url) throw new Error('tts_failed');
+        await playUrl(url);
+      } catch {
+        if (my !== speakToken) return true;
+        if (!V.warnedFallback) {                // 予算上限・混雑・通信失敗など: 残りは端末の声に戻す（初回だけ知らせる）
+          V.warnedFallback = true;
+          const e = document.querySelector('.composer .error'); if (e) e.textContent = t('voice.cloud_fallback');
+        }
+        return browserSpeak(chunks.slice(i).join(' '), onDone);
       }
     }
+    if (my === speakToken) onDone?.();
+    return true;
   }
   return browserSpeak(text, onDone);
 }
