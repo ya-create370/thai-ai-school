@@ -35,4 +35,11 @@ export function buildLessonEndPrompt(a: { profileSummary: string; transcriptText
   });
 }
 
+export function buildTranscribePrompt(a: { native: string; target: string }): string {
+  return fill(PROMPTS['transcribe'], {
+    NATIVE_LANGUAGE_NAME: LANGUAGE_NAMES[a.native] ?? a.native,
+    TARGET_LANGUAGE_NAME: LANGUAGE_NAMES[a.target] ?? a.target,
+  }).trim();
+}
+
 export { LESSON_END_SCHEMA };

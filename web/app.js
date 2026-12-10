@@ -1,5 +1,6 @@
 // 個人専属AIタイ語スクール PWA（ビルド工程なし）。画面の文言はすべて i18n/*.json から読む。
 import { cleanForSpeech, splitByScript, toPlayable } from './speech.js';
+import { canRecord, closeMic, openMic, recordUtterance } from './recorder.js';
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
 
 const cfg = window.APP_CONFIG || {};
@@ -164,6 +165,7 @@ const V = {
   rec: null, listening: false, speakTarget: false, langManual: false,   // 既定は母語で聞き取る
   autoRead: store.get('v_autoread') ?? true, hands: store.get('v_hands') ?? false,
   cloud: store.get('v_cloud') ?? true, warnedFallback: false,
+  cloudListen: store.get('v_cloudlisten') ?? true, cloudRec: null,
 };
 const player = new Audio();
 player.setAttribute('playsinline', '');
@@ -290,13 +292,13 @@ function renderLesson() {
   const showLang = () => { langBtn.textContent = `${t('voice.speak_lang')}: ${t(`lang.${V.speakTarget ? S.profile.target_language : S.profile.native_language}`)}`; };
   const toggle = (key, store_key, label) => {
     const b = h('button', { type: 'button', class: 'chip-btn', 'aria-pressed': String(V[key]) }, label);
-    b.addEventListener('click', () => { V[key] = !V[key]; store.set(store_key, V[key]); b.setAttribute('aria-pressed', String(V[key])); if (!V[key]) stopSpeaking(); if (key === 'hands' && V.hands) V.autoRead = true; });
+    b.addEventListener('click', () => { V[key] = !V[key]; store.set(store_key, V[key]); b.setAttribute('aria-pressed', String(V[key])); if (!V[key]) stopSpeaking(); if (key === 'hands' && V.hands) V.autoRead = true; langBtn.hidden = V.cloudListen && canRecord(); });
     return b;
   };
   const recLang = () => (V.speakTarget ? speechCfg().lang : nativeSpeech().lang);
-  function stopListening() { try { V.rec?.abort(); } catch { /* 既に停止 */ } V.listening = false; micBtn.textContent = t('voice.mic'); micBtn.classList.remove('on'); }
+  function stopListening() { try { V.rec?.abort(); } catch { /* 既に停止 */ } try { V.cloudRec?.cancel(); } catch { /* 停止済み */ } V.cloudRec = null; V.listening = false; micBtn.textContent = t('voice.mic'); micBtn.classList.remove('on'); }
   let retries = 0;
-  function startListening() {
+  function startBrowserListening() {
     if (!SR) { err.textContent = t('voice.unsupported'); return; }
     if (V.listening) return;
     stopSpeaking(); err.textContent = '';
@@ -325,9 +327,36 @@ function renderLesson() {
     try { r.start(); V.listening = true; micBtn.textContent = t('voice.stop'); micBtn.classList.add('on'); err.textContent = t('voice.listening'); }
     catch { err.textContent = t('voice.error'); }
   }
+  // AIの聞き取り: 録音 → サーバーで文字起こし（日本語・学習言語を自動判別）。失敗・上限時は端末の聞き取りへ戻す
+  async function startCloudListening() {
+    if (V.listening) return;
+    stopSpeaking(); err.textContent = '';
+    try { await openMic(); } catch { err.textContent = t('voice.mic_denied_stream'); return; }
+    V.listening = true; micBtn.textContent = t('voice.stop'); micBtn.classList.add('on'); err.textContent = t('voice.listening');
+    const rec = recordUtterance(); V.cloudRec = rec;
+    const got = await rec.promise;
+    if (V.cloudRec !== rec) return;                       // 手動で止められた
+    V.cloudRec = null; stopListening();
+    const again = () => { if (V.hands && retries < 3) { retries += 1; setTimeout(startListening, 300); return true; } return false; };
+    if (!got) { if (!again()) err.textContent = t('voice.nospeech'); return; }
+    err.textContent = t('voice.transcribing');
+    const r = await callFn('lesson-listen', { audio: got.audio, mime: 'audio/wav' });
+    if (!r.ok) {                                            // 予算上限・混雑・通信失敗: 端末の聞き取りに切り替える
+      if (r.body?.error === 'budget_exceeded') V.cloudListen = false;
+      err.textContent = t('voice.listen_fallback');
+      return startBrowserListening();
+    }
+    const text = (r.body.text || '').trim();
+    if (!text) { err.textContent = ''; if (!again()) err.textContent = t('voice.nospeech'); return; }
+    retries = 0; err.textContent = '';
+    input.value = text; store.set(draftKey, text);
+    if (V.hands) form.requestSubmit();
+  }
+  function startListening() { return V.cloudListen && canRecord() ? startCloudListening() : startBrowserListening(); }
   micBtn.addEventListener('click', () => { unlockSpeech(); V.listening ? stopListening() : startListening(); });
   langBtn.addEventListener('click', () => { V.speakTarget = !V.speakTarget; V.langManual = true; showLang(); if (V.listening) { stopListening(); startListening(); } });
   showLang();
+  langBtn.hidden = V.cloudListen && canRecord();     // AIの聞き取りは言語を自動判別するので、切替ボタンは不要
   const replyDone = () => { if (V.hands) startListening(); };
   // 先生が学習言語での返答を求めたときだけ、聞き取りを学習言語に切り替える（手動で切り替えたら手動を優先）
   const pickLang = (text) => {
@@ -374,14 +403,14 @@ function renderLesson() {
       h('button', { class: 'ghost', onclick: () => confirm(t('lesson.end_confirm')) && endLesson(L.id) }, t('lesson.end'))),
     h('main', { class: 'lesson' }, banner, log),
     (form.onsubmit = send, form.append(err,
-      h('div', { class: 'voice-bar' }, langBtn, toggle('autoRead', 'v_autoread', t('voice.autoread')), toggle('cloud', 'v_cloud', t('voice.cloud')), toggle('hands', 'v_hands', t('voice.hands'))),
+      h('div', { class: 'voice-bar' }, langBtn, toggle('autoRead', 'v_autoread', t('voice.autoread')), toggle('cloud', 'v_cloud', t('voice.cloud')), toggle('cloudListen', 'v_cloudlisten', t('voice.cloud_listen')), toggle('hands', 'v_hands', t('voice.hands'))),
       h('div', { class: 'row' }, micBtn, input, sendBtn)), form));
   scroll();
   if (L.turns === 0 && L.messages.length === 1 && V.autoRead) readReply(L.messages[0].text);   // 開始直後の先生の第一声
 }
 
 async function endLesson(lessonId, opts = {}) {
-  stopSpeaking(); try { V.rec?.abort(); } catch { /* 停止済み */ }
+  stopSpeaking(); try { V.rec?.abort(); } catch { /* 停止済み */ } try { V.cloudRec?.cancel(); } catch { /* 停止済み */ } closeMic();
   const local = S.lesson?.id === lessonId ? S.lesson.messages : (store.get('pending_end')?.messages || []);
   store.set('pending_end', { lesson_id: lessonId, messages: local });          // 保存に成功するまで端末にも保持
   mount(...shell('home', h('p', { class: 'center', role: 'status' }, t('lesson.saving'))));

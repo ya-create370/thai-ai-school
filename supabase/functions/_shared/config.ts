@@ -31,7 +31,9 @@ export const CONFIG = {
     MAX_OUTPUT_TOKENS_END: 4000,         // 授業終了JSON
     MAX_CONTEXT_MESSAGES: 20,            // AIに渡す直近メッセージ数
     MAX_USER_MESSAGE_CHARS: 1000,
-    MAX_TTS_CHARS: 500,                  // 1回の読み上げ文字数の上限
+    MAX_TTS_CHARS: 500,
+    MAX_AUDIO_BASE64_CHARS: 1_600_000,   // 録音（16kHz・約30秒）の上限
+    MAX_OUTPUT_TOKENS_LISTEN: 300,                  // 1回の読み上げ文字数の上限
     MAX_TRANSCRIPT_CHARS_FOR_END: 14000, // 授業終了時にAIへ渡す記録の上限（超過分は古い方を切る）
     CONTEXT_ITEMS: { vocabulary: 12, grammar: 4, letters: 4, mistakes: 6 },
     END_AI_ATTEMPTS: 2,                  // JSON検証に失敗したときの再試行を含む最大回数

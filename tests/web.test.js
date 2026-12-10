@@ -14,6 +14,7 @@ test('app.js は構文エラーなし', () => {
   execFileSync(process.execPath, ['--check', fileURLToPath(new URL('../web/app.js', import.meta.url))]);
   execFileSync(process.execPath, ['--check', fileURLToPath(new URL('../web/sw.js', import.meta.url))]);
   execFileSync(process.execPath, ['--check', fileURLToPath(new URL('../web/speech.js', import.meta.url))]);
+  execFileSync(process.execPath, ['--check', fileURLToPath(new URL('../web/recorder.js', import.meta.url))]);
 });
 
 test('i18n: コードに画面文言（日本語・タイ文字）を直書きしていない', () => {

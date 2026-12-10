@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { lessonStart, lessonChat, lessonEnd, lessonSpeak, formatLessonContext } from '../supabase/functions/_shared/handlers.ts';
+import { lessonStart, lessonChat, lessonEnd, lessonSpeak, lessonListen, formatLessonContext } from '../supabase/functions/_shared/handlers.ts';
 import { CONFIG } from '../supabase/functions/_shared/config.ts';
 import { budgetStatus, estimateCostJpy } from '../supabase/functions/_shared/budget.ts';
 import { AiError } from '../supabase/functions/_shared/ai.ts';
@@ -43,7 +43,9 @@ function makeEnv({ used = 0, recent = 0, profile = {}, lesson = null, aiTexts = 
   const ttsCalls = [];
   const callTts = async (text) => { ttsCalls.push(text); return { audioBase64: 'QUJD', mimeType: 'audio/wav', inputTokens: 20, outputTokens: 200 }; };
   calls.tts = ttsCalls;
-  const deps = { repo, callModel, callTts, now: () => new Date('2026-12-10T05:00:00Z'), modelName: 'test-model' };
+  calls.transcribe = [];
+  const callTranscribe = async (a) => { calls.transcribe.push(a); return { text: 'わかりません', inputTokens: 300, outputTokens: 5 }; };
+  const deps = { repo, callModel, callTts, callTranscribe, now: () => new Date('2026-12-10T05:00:00Z'), modelName: 'test-model' };
   return { deps, calls, state };
 }
 const activeLesson = (over = {}) => ({ id: 'L1', language: 'th', status: 'active', turn_count: 3, context: { mistakes: [{ id: MID }] },
@@ -229,4 +231,29 @@ test('speak: 異常検知 429／空文字・長文は 400／TTS失敗は 502', a
   assert.equal((await lessonSpeak(e.deps, { text: 'あ'.repeat(CONFIG.LIMITS.MAX_TTS_CHARS + 1) })).body.error, 'text_too_long');
   e.deps.callTts = async () => { throw new AiError('ai_http_500', 500); };
   assert.equal((await lessonSpeak(e.deps, { text: 'hi' })).status, 502);
+});
+
+// ---------- lesson-listen ----------
+test('listen: 正常系。文字起こしを返し、利用量を記録。プロンプトに母語・学習言語名が入る', async () => {
+  const { deps, calls } = makeEnv();
+  const r = await lessonListen(deps, { audio: 'QUJD', mime: 'audio/wav' });
+  assert.equal(r.status, 200); assert.equal(r.body.text, 'わかりません');
+  assert.equal(calls.usage[0].fn, 'lesson-listen');
+  assert.ok(calls.transcribe[0].prompt.includes('タイ語') && calls.transcribe[0].prompt.includes('日本語'));
+});
+test('listen: 予算超過 402／異常検知 429／不正な入力 400／長すぎる録音 400（AIは呼ばない）', async () => {
+  let e = makeEnv({ used: 3000 });
+  assert.equal((await lessonListen(e.deps, { audio: 'QUJD', mime: 'audio/wav' })).status, 402);
+  e = makeEnv({ recent: 999 });
+  assert.equal((await lessonListen(e.deps, { audio: 'QUJD', mime: 'audio/wav' })).status, 429);
+  e = makeEnv();
+  assert.equal((await lessonListen(e.deps, { audio: '', mime: 'audio/wav' })).status, 400);
+  assert.equal((await lessonListen(e.deps, { audio: 'QUJD', mime: 'text/html' })).status, 400);
+  assert.equal((await lessonListen(e.deps, { audio: '<script>', mime: 'audio/wav' })).status, 400);
+  assert.equal((await lessonListen(e.deps, { audio: 'A'.repeat(CONFIG.LIMITS.MAX_AUDIO_BASE64_CHARS + 1), mime: 'audio/wav' })).body.error, 'audio_too_long');
+  assert.equal(e.calls.transcribe.length, 0);
+});
+test('listen: AI失敗は 502', async () => {
+  const e = makeEnv(); e.deps.callTranscribe = async () => { throw new AiError('ai_http_500', 500); };
+  assert.equal((await lessonListen(e.deps, { audio: 'QUJD', mime: 'audio/wav' })).status, 502);
 });

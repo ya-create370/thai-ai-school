@@ -61,3 +61,55 @@ export function toPlayable(b64, mime) {
   }
   return { bytes, type: mime || 'audio/wav' };
 }
+
+/** 録音データ（Float32）を別のサンプルレートへ（平均で間引く）。 */
+export function downsample(input, inRate, outRate) {
+  if (outRate >= inRate) return input;
+  const ratio = inRate / outRate;
+  const out = new Float32Array(Math.floor(input.length / ratio));
+  for (let i = 0; i < out.length; i++) {
+    const start = Math.floor(i * ratio), end = Math.min(Math.floor((i + 1) * ratio), input.length);
+    let sum = 0;
+    for (let j = start; j < end; j++) sum += input[j];
+    out[i] = sum / Math.max(1, end - start);
+  }
+  return out;
+}
+
+/** Float32(-1〜1) → 16bit PCM（リトルエンディアン）。 */
+export function floatToPcm16(f32) {
+  const out = new Uint8Array(f32.length * 2);
+  const dv = new DataView(out.buffer);
+  for (let i = 0; i < f32.length; i++) {
+    const v = Math.max(-1, Math.min(1, f32[i]));
+    dv.setInt16(i * 2, v < 0 ? v * 0x8000 : v * 0x7fff, true);
+  }
+  return out;
+}
+
+export function bytesToB64(bytes) {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+/**
+ * 話し終わりの検知（無音で確定）。chunkごとの音量(RMS)を feed に渡す。
+ * 戻り値の state: 'waiting'（まだ話していない）| 'speaking' | 'end'（話し終わり）| 'timeout'（何も話されなかった）
+ */
+export function makeVad({ chunkSec, calibrateSec = 0.3, minThreshold = 0.012, silenceSec = 1.2, maxSpeechSec = 25, maxWaitSec = 10, minSpeechSec = 0.25 }) {
+  let elapsed = 0, baseSum = 0, baseN = 0, threshold = minThreshold, speaking = false, speech = 0, silence = 0, spoke = 0;
+  return {
+    get speaking() { return speaking; },
+    feed(rms) {
+      elapsed += chunkSec;
+      if (elapsed <= calibrateSec) { baseSum += rms; baseN += 1; threshold = Math.max(minThreshold, (baseSum / baseN) * 3); return 'waiting'; }
+      if (rms > threshold) { speaking = true; spoke += chunkSec; speech += chunkSec; silence = 0; }
+      else if (speaking) { silence += chunkSec; speech += chunkSec; }
+      if (speaking && spoke >= minSpeechSec && silence >= silenceSec) return 'end';
+      if (speaking && speech >= maxSpeechSec) return 'end';
+      if (!speaking && elapsed >= maxWaitSec) return 'timeout';
+      return speaking ? 'speaking' : 'waiting';
+    },
+  };
+}

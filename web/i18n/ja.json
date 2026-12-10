@@ -117,5 +117,10 @@
   "error.text_too_long": "読み上げる文章が長すぎます。",
   "voice.cloud": "高品質の声（AI・利用料に含まれます）",
   "voice.cloud_fallback": "高品質の声が使えないため、端末の声で読み上げます。",
-  "voice.target_cue": "{lang}(で|を|に).{0,12}(言|答|話|発音|書|訳|返)"
+  "voice.target_cue": "{lang}(で|を|に).{0,12}(言|答|話|発音|書|訳|返)",
+  "error.audio_too_long": "録音が長すぎます。短く区切って話してください。",
+  "voice.cloud_listen": "聞き取りもAI（日本語・タイ語を自動判別）",
+  "voice.transcribing": "文字にしています…",
+  "voice.listen_fallback": "AIの聞き取りが使えないため、端末の聞き取りに切り替えます。",
+  "voice.mic_denied_stream": "マイクが使えません。ブラウザのマイク許可を確認してください。"
 }

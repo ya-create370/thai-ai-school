@@ -1,10 +1,10 @@
 // 3つのEdge Functionの本体ロジック。DB・AIは差し替え可能（テストでは偽物を渡す）。
-import { type CallModel, type CallTts, AiError } from './ai.ts';
+import { type CallModel, type CallTranscribe, type CallTts, AiError } from './ai.ts';
 import { budgetStatus, estimateCostJpy, estimateTtsCostJpy, isRateLimited, monthStartIso, type BudgetStatus } from './budget.ts';
 import { CONFIG } from './config.ts';
 import { buildApplyPayload, buildUnsummarizedPayload, plausibleAttempts, type ExistingMaps } from './lessonEnd.ts';
 import { parseJsonLoose, validate } from './jsonschema.ts';
-import { buildLessonEndPrompt, buildSystemPrompt, LESSON_END_SCHEMA, startInstruction } from './prompt.ts';
+import { buildLessonEndPrompt, buildSystemPrompt, buildTranscribePrompt, LESSON_END_SCHEMA, startInstruction } from './prompt.ts';
 import { todayIn } from './srs.ts';
 
 // deno-lint-ignore no-explicit-any
@@ -37,7 +37,7 @@ export interface Repo {
   applyResult(id: string, payload: AnyRec): Promise<AnyRec>;
 }
 
-export interface Deps { repo: Repo; callModel: CallModel; callTts: CallTts; now: () => Date; modelName: string }
+export interface Deps { repo: Repo; callModel: CallModel; callTts: CallTts; callTranscribe: CallTranscribe; now: () => Date; modelName: string }
 export interface Reply { status: number; body: AnyRec }
 
 const reply = (status: number, body: AnyRec): Reply => ({ status, body });
@@ -238,4 +238,30 @@ export async function lessonSpeak(d: Deps, body: AnyRec): Promise<Reply> {
   const used = await d.repo.usageSince(monthStartIso(todayIn(CONFIG.TIMEZONE, d.now())));
   const budget = budgetStatus(used, profile.monthly_budget_jpy ?? CONFIG.MONTHLY_BUDGET_JPY);
   return reply(200, { audio: out.audioBase64, mime: out.mimeType, budget });
+}
+
+// ---------- lesson-listen（録音を文字起こし。日本語・学習言語を自動判別。費用は予算に合算） ----------
+const AUDIO_MIMES = new Set(['audio/wav', 'audio/x-wav', 'audio/mp3', 'audio/mpeg', 'audio/aac', 'audio/ogg', 'audio/flac']);
+
+export async function lessonListen(d: Deps, body: AnyRec): Promise<Reply> {
+  const audio = typeof body?.audio === 'string' ? body.audio : '';
+  const mime = typeof body?.mime === 'string' ? body.mime : 'audio/wav';
+  if (!audio || !/^[A-Za-z0-9+/=]+$/.test(audio) || !AUDIO_MIMES.has(mime)) return reply(400, { error: 'bad_request' });
+  if (audio.length > CONFIG.LIMITS.MAX_AUDIO_BASE64_CHARS) return reply(400, { error: 'audio_too_long' });
+
+  const profile = await d.repo.getProfile();
+  const { block } = await gate(d, profile);
+  if (block) return block;
+
+  let out;
+  try {
+    out = await d.callTranscribe({ audioBase64: audio, mime,
+      prompt: buildTranscribePrompt({ native: profile.native_language, target: profile.target_language }) });
+  } catch (e) { return aiFail(e); }
+  const usage: Usage = { inputTokens: out.inputTokens, outputTokens: out.outputTokens,
+    costJpy: estimateCostJpy(out.inputTokens, out.outputTokens) };
+  await d.repo.logUsage({ lessonId: null, fn: 'lesson-listen', model: d.modelName, usage, status: 'ok' });
+  const used = await d.repo.usageSince(monthStartIso(todayIn(CONFIG.TIMEZONE, d.now())));
+  const budget = budgetStatus(used, profile.monthly_budget_jpy ?? CONFIG.MONTHLY_BUDGET_JPY);
+  return reply(200, { text: out.text.slice(0, CONFIG.LIMITS.MAX_USER_MESSAGE_CHARS), budget });
 }

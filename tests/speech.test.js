@@ -39,3 +39,38 @@ test('toPlayable: wavはそのまま、L16(PCM)はWAVにする', () => {
   const p = toPlayable(b64, 'audio/l16; rate=24000; channels=1');
   assert.equal(p.type, 'audio/wav'); assert.equal(p.bytes.length, 48);
 });
+
+import { downsample, floatToPcm16, bytesToB64, makeVad } from '../web/speech.js';
+test('downsample: 48kHz→16kHz で長さが1/3になる', () => {
+  const out = downsample(new Float32Array(4800).fill(0.5), 48000, 16000);
+  assert.equal(out.length, 1600); assert.ok(Math.abs(out[0] - 0.5) < 1e-6);
+});
+test('floatToPcm16: 範囲外はクリップし、16bitに変換する', () => {
+  const b = floatToPcm16(new Float32Array([0, 1, -1, 2]));
+  const dv = new DataView(b.buffer);
+  assert.deepEqual([dv.getInt16(0, true), dv.getInt16(2, true), dv.getInt16(4, true), dv.getInt16(6, true)], [0, 32767, -32768, 32767]);
+});
+test('bytesToB64: 大きな配列でも変換できる', () => {
+  assert.equal(bytesToB64(new Uint8Array(100000)).length, Math.ceil(100000 / 3) * 4);
+});
+test('VAD: 話して無音が続くと end／何も話さないと timeout／雑音だけでは始まらない', () => {
+  const c = 0.1;
+  let v = makeVad({ chunkSec: c }); let s = 'waiting';
+  for (let i = 0; i < 5; i++) s = v.feed(0.001);          // 校正（静か）
+  for (let i = 0; i < 10; i++) s = v.feed(0.1);           // 話す
+  assert.equal(s, 'speaking');
+  for (let i = 0; i < 11; i++) s = v.feed(0.001);         // 無音 1.1秒
+  assert.equal(s, 'speaking');
+  s = v.feed(0.001); s = v.feed(0.001);                    // 1.2秒を超える
+  assert.equal(s, 'end');
+  v = makeVad({ chunkSec: c, maxWaitSec: 2 }); s = 'waiting';
+  for (let i = 0; i < 30; i++) { s = v.feed(0.002); if (s === 'timeout') break; }
+  assert.equal(s, 'timeout');
+});
+test('VAD: 短すぎる音（0.25秒未満）では確定しない', () => {
+  const v = makeVad({ chunkSec: 0.1 });
+  for (let i = 0; i < 4; i++) v.feed(0.001);
+  v.feed(0.2);                                              // 0.1秒だけ音
+  let s; for (let i = 0; i < 20; i++) s = v.feed(0.001);
+  assert.notEqual(s, 'end');
+});

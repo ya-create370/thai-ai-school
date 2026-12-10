@@ -79,3 +79,18 @@ export const callTts: CallTts = async (text) => {
   return { audioBase64: part.data, mimeType: part.mimeType ?? 'audio/wav',
     inputTokens: Number(u.promptTokenCount ?? 0), outputTokens: Number(u.candidatesTokenCount ?? 0) };
 };
+
+export type CallTranscribe = (a: { audioBase64: string; mime: string; prompt: string }) => Promise<{ text: string; inputTokens: number; outputTokens: number }>;
+
+/** 録音をAIで文字起こしする（言語は自動判別）。 */
+export const callTranscribe: CallTranscribe = async ({ audioBase64, mime, prompt }) => {
+  const body = {
+    contents: [{ role: 'user', parts: [{ text: prompt }, { inlineData: { mimeType: mime, data: audioBase64 } }] }],
+    generationConfig: { maxOutputTokens: CONFIG.LIMITS.MAX_OUTPUT_TOKENS_LISTEN, temperature: 0, thinkingConfig: { thinkingBudget: 0 } },
+  };
+  const res = await postGemini(CONFIG.AI.model, body);
+  const data = await res.json();
+  const text = (data?.candidates?.[0]?.content?.parts ?? []).map((p: { text?: string }) => p.text ?? '').join('').trim();
+  const u = data?.usageMetadata ?? {};
+  return { text, inputTokens: Number(u.promptTokenCount ?? 0), outputTokens: Number(u.candidatesTokenCount ?? 0) };
+};
