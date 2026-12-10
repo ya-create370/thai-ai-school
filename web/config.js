@@ -8,6 +8,11 @@ window.APP_CONFIG = {
   TIMEZONE_OFFSET: '+07:00',
   MAX_TURNS_PER_LESSON: 40,          // supabase/functions/_shared/config.ts と同じ値にする（表示用）
   MONTHLY_BUDGET_JPY_DEFAULT: 3000, // supabase/functions/_shared/config.ts と同じ値にする（表示用）
+  // 音声（ブラウザ標準の音声認識・音声合成）。script は学習言語の文字にマッチする文字クラス
+  SPEECH: {
+    th: { lang: 'th-TH', script: '[\\u0E00-\\u0E7F]', rate: 0.85 },
+    ja: { lang: 'ja-JP', script: '[\\u3040-\\u30ff\\u4e00-\\u9fff]', rate: 1 },
+  },
   // 学習言語ごとの「読みの表示切替」の種類。id は vocabulary.readings のキー（'none' は表示しない）
   READING_MODES: {
     th: ['romanization', 'kana', 'none'],

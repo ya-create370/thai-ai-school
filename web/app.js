@@ -1,4 +1,5 @@
 // 個人専属AIタイ語スクール PWA（ビルド工程なし）。画面の文言はすべて i18n/*.json から読む。
+import { splitByScript } from './speech.js';
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
 
 const cfg = window.APP_CONFIG || {};
@@ -152,10 +153,46 @@ async function renderHome() {
 
 /* ---------- 授業 ---------- */
 function bubble(role, text) {
-  return h('div', { class: `msg ${role}` }, h('div', { class: 'bubble pre' }, text));
+  const play = role === 'model' && 'speechSynthesis' in window
+    ? h('button', { class: 'ghost play', type: 'button', 'aria-label': t('voice.play'), onclick: () => speak(text) }, '🔊') : null;
+  return h('div', { class: `msg ${role}` }, h('div', { class: 'bubble pre' }, text), play);
+}
+
+/* ---------- 音声（ブラウザ標準。追加費用なし） ---------- */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+const V = {
+  rec: null, listening: false, speakTarget: true,
+  autoRead: store.get('v_autoread') ?? true, hands: store.get('v_hands') ?? false,
+};
+const speechCfg = () => cfg.SPEECH?.[S.profile?.target_language] || { lang: 'en-US', script: '[A-Za-z]', rate: 1 };
+const nativeSpeech = () => cfg.SPEECH?.[S.profile?.native_language] || { lang: 'en-US', rate: 1 };
+const voiceFor = (lang) => {
+  const vs = window.speechSynthesis?.getVoices?.() || [];
+  const base = lang.split('-')[0];
+  return vs.find((v) => v.lang === lang) || vs.find((v) => v.lang.replace('_', '-').startsWith(base));
+};
+function unlockSpeech() {   // iOS はユーザー操作の中で最初の発話を行う必要がある
+  try { if ('speechSynthesis' in window) window.speechSynthesis.speak(new SpeechSynthesisUtterance('')); } catch { /* 未対応でも続行 */ }
+}
+function stopSpeaking() { try { window.speechSynthesis?.cancel(); } catch { /* 未対応 */ } }
+function speak(text, onDone) {
+  if (!('speechSynthesis' in window)) { onDone?.(); return false; }
+  stopSpeaking();
+  const parts = splitByScript(text, speechCfg(), nativeSpeech().lang);
+  if (!parts.length) { onDone?.(); return true; }
+  parts.forEach((p, i) => {
+    const u = new SpeechSynthesisUtterance(p.text);
+    u.lang = p.lang;
+    const voice = voiceFor(p.lang); if (voice) u.voice = voice;
+    u.rate = p.lang === speechCfg().lang ? speechCfg().rate : nativeSpeech().rate;
+    if (i === parts.length - 1) { u.onend = () => onDone?.(); u.onerror = () => onDone?.(); }
+    window.speechSynthesis.speak(u);
+  });
+  return true;
 }
 
 async function startLesson() {
+  unlockSpeech();
   mount(...shell('home', spinner()));
   const r = await callFn('lesson-start', {});
   if (!r.ok) { await renderHome(); showNotice(r.body?.error === 'budget_exceeded' ? t('budget.exceeded') : errText(r.body)); return; }
@@ -164,6 +201,7 @@ async function startLesson() {
 }
 
 async function resumeLesson(id) {
+  unlockSpeech();
   mount(...shell('home', spinner()));
   const { data } = await sb.from('lessons').select('id,transcript,turn_count').eq('id', id).maybeSingle();
   if (!data) { await renderHome(); return; }
@@ -189,10 +227,43 @@ function renderLesson() {
   const status = h('span', { class: 'muted' }, t('lesson.turns', { n: L.turns, max: cfg.MAX_TURNS_PER_LESSON }));
 
   const scroll = () => window.scrollTo(0, document.body.scrollHeight);
+  const form = h('form', { class: 'composer' });
+  const micBtn = h('button', { type: 'button', class: 'mic' }, t('voice.mic'));
+  const langBtn = h('button', { type: 'button', class: 'chip-btn' });
+  const showLang = () => { langBtn.textContent = `${t('voice.speak_lang')}: ${t(`lang.${V.speakTarget ? S.profile.target_language : S.profile.native_language}`)}`; };
+  const toggle = (key, store_key, label) => {
+    const b = h('button', { type: 'button', class: 'chip-btn', 'aria-pressed': String(V[key]) }, label);
+    b.addEventListener('click', () => { V[key] = !V[key]; store.set(store_key, V[key]); b.setAttribute('aria-pressed', String(V[key])); if (!V[key]) stopSpeaking(); if (key === 'hands' && V.hands) V.autoRead = true; });
+    return b;
+  };
+  const recLang = () => (V.speakTarget ? speechCfg().lang : nativeSpeech().lang);
+  function stopListening() { try { V.rec?.abort(); } catch { /* 既に停止 */ } V.listening = false; micBtn.textContent = t('voice.mic'); micBtn.classList.remove('on'); }
+  function startListening() {
+    if (!SR) { err.textContent = t('voice.unsupported'); return; }
+    if (V.listening) return;
+    stopSpeaking(); err.textContent = '';
+    const r = new SR(); V.rec = r;
+    r.lang = recLang(); r.interimResults = true; r.continuous = false;
+    let finalText = '';
+    r.onresult = (ev) => {
+      let txt = ''; for (const res of ev.results) { txt += res[0].transcript; if (res.isFinal) finalText = txt; }
+      input.value = txt; store.set(draftKey, txt);
+    };
+    r.onerror = (ev) => { err.textContent = ev.error === 'not-allowed' || ev.error === 'service-not-allowed' ? t('voice.denied') : ev.error === 'no-speech' || ev.error === 'aborted' ? (ev.error === 'no-speech' ? t('voice.nospeech') : '') : t('voice.error'); };
+    r.onend = () => { stopListening(); if (finalText.trim() && V.hands) form.requestSubmit(); };
+    try { r.start(); V.listening = true; micBtn.textContent = t('voice.stop'); micBtn.classList.add('on'); err.textContent = t('voice.listening'); }
+    catch { err.textContent = t('voice.error'); }
+  }
+  micBtn.addEventListener('click', () => { unlockSpeech(); V.listening ? stopListening() : startListening(); });
+  langBtn.addEventListener('click', () => { V.speakTarget = !V.speakTarget; showLang(); if (V.listening) { stopListening(); startListening(); } });
+  showLang();
+  const replyDone = () => { if (V.hands) startListening(); };
+  const readReply = (text) => { if (V.autoRead) speak(text, replyDone); else replyDone(); };
   async function send(e) {
     e.preventDefault();
     const text = input.value.trim();
     if (!text || sendBtn.disabled) return;
+    stopListening(); unlockSpeech();
     err.textContent = '';
     sendBtn.disabled = true;
     const mine = bubble('user', text);
@@ -204,6 +275,7 @@ function renderLesson() {
     if (!r.ok) {
       mine.remove();                       // 送れなかった発話は入力欄に残す（消さない）
       err.textContent = r.body?.error === 'turn_limit_reached' ? t('lesson.turn_limit') : errText(r.body);
+      V.hands = false;                      // エラー時は自動ループを止める
       return;
     }
     input.value = ''; store.del(draftKey);
@@ -211,6 +283,7 @@ function renderLesson() {
     L.turns = r.body.turn_count; L.budget = r.body.budget;
     status.textContent = t('lesson.turns', { n: L.turns, max: r.body.turn_limit });
     log.append(bubble('model', r.body.message));
+    readReply(r.body.message);
     const b = budgetBanner(r.body.budget);
     banner.replaceChildren(...(b ? [b] : []));
     scroll();
@@ -220,11 +293,15 @@ function renderLesson() {
     h('header', { class: 'top' }, h('h1', {}, t('lesson.title')), status,
       h('button', { class: 'ghost', onclick: () => confirm(t('lesson.end_confirm')) && endLesson(L.id) }, t('lesson.end'))),
     h('main', { class: 'lesson' }, banner, log),
-    h('form', { class: 'composer', onsubmit: send }, err, h('div', { class: 'row' }, input, sendBtn)));
+    (form.onsubmit = send, form.append(err,
+      h('div', { class: 'voice-bar' }, langBtn, toggle('autoRead', 'v_autoread', t('voice.autoread')), toggle('hands', 'v_hands', t('voice.hands'))),
+      h('div', { class: 'row' }, micBtn, input, sendBtn)), form));
   scroll();
+  if (L.turns === 0 && L.messages.length === 1 && V.autoRead) readReply(L.messages[0].text);   // 開始直後の先生の第一声
 }
 
 async function endLesson(lessonId, opts = {}) {
+  stopSpeaking(); try { V.rec?.abort(); } catch { /* 停止済み */ }
   const local = S.lesson?.id === lessonId ? S.lesson.messages : (store.get('pending_end')?.messages || []);
   store.set('pending_end', { lesson_id: lessonId, messages: local });          // 保存に成功するまで端末にも保持
   mount(...shell('home', h('p', { class: 'center', role: 'status' }, t('lesson.saving'))));

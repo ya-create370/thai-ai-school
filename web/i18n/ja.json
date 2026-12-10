@@ -98,5 +98,19 @@
   "error.message_too_long": "メッセージが長すぎます。短くしてください。",
   "error.lesson_not_active": "この授業はすでに終了しています。",
   "error.lesson_not_found": "授業が見つかりません。",
-  "error.unknown": "エラーが発生しました。もう一度お試しください。"
+  "error.unknown": "エラーが発生しました。もう一度お試しください。",
+  "lang.th": "タイ語",
+  "lang.ja": "日本語",
+  "voice.mic": "話す",
+  "voice.stop": "止める",
+  "voice.listening": "聞いています…話してください",
+  "voice.speak_lang": "話す言語",
+  "voice.autoread": "返事を読み上げる",
+  "voice.hands": "会話モード（自動で聞く・送る）",
+  "voice.play": "読み上げ",
+  "voice.unsupported": "この端末のブラウザは音声入力に対応していません。キーボードのマイク（音声入力）を使ってください。",
+  "voice.denied": "マイクの使用が許可されていません。設定でこのサイトのマイクを許可してください。",
+  "voice.nospeech": "声が聞き取れませんでした。もう一度話してください。",
+  "voice.error": "音声入力でエラーが起きました。キーボードのマイクも使えます。",
+  "voice.no_voice": "この端末に読み上げ用の声が見つかりません。設定 → アクセシビリティ → 読み上げコンテンツ → 声 から追加できます。"
 }

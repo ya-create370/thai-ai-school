@@ -59,3 +59,9 @@ label { display: block; margin: 8px 0; font-size: 14px; color: var(--muted); } l
   padding: 8px 12px calc(8px + var(--safe-b)); z-index: 7; }
 .composer .row { align-items: flex-end; max-width: 640px; margin: 0 auto; } .composer textarea { resize: none; }
 .composer .error { max-width: 640px; margin: 0 auto 4px; }
+
+.voice-bar { display: flex; flex-wrap: wrap; gap: 6px; max-width: 640px; margin: 0 auto 6px; }
+.chip-btn { min-height: 32px; padding: 2px 12px; border-radius: 16px; font-size: 13px; }
+.chip-btn[aria-pressed="true"] { background: var(--brand); color: var(--brand-ink); border-color: var(--brand); }
+.mic { min-width: 64px; } .mic.on { background: var(--bad); color: #fff; border-color: var(--bad); }
+.play { min-height: 32px; padding: 0 6px; align-self: flex-end; }
