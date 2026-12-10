@@ -72,7 +72,8 @@ const aiFail = (e: unknown): Reply => {
   return reply(502, { error: 'ai_unavailable', detail: code });
 };
 
-export function formatLessonContext(c: StartContext): string {
+export function formatLessonContext(raw: Partial<StartContext>): string {
+  const c: StartContext = { vocabulary: [], grammar: [], letters: [], mistakes: [], next_plan: '', last_summary: '', ...raw };
   const lines: string[] = [];
   const fmt = (title: string, items: string[]) => { if (items.length) lines.push(`### ${title}`, ...items); };
   fmt('復習候補（語彙）', c.vocabulary.map((v) => `- ${v.term}（${v.reading || '-'}）= ${v.meaning} [習得度${v.mastery}]`));
