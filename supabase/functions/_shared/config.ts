@@ -21,7 +21,7 @@ export const CONFIG = {
   // リアルタイム音声会話（Gemini Live）。ブラウザは、サーバーが発行した一時トークンで直接つなぐ。
   LIVE: {
     model: 'gemini-4-live',              // 実測: 話し終わりから約0.7秒で声が返る。差し替え可能
-    voice: 'Kore',
+    voice: 'Aoede',
     SILENCE_MS: 450,                     // 話し終わりと判定する無音の長さ。短いほど速いが、考え中に遮られやすい
     MAX_SESSION_SECONDS: 600,            // トークンの有効期限＝1回の接続の最大時間（予算の暴走防止）
     MAX_LOG_TURNS: 6,                    // lesson-live-log 1回で保存できるターン数
