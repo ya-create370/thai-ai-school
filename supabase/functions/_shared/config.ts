@@ -1,0 +1,39 @@
+// AI層・予算・制限の設定を1か所に集約する（CLAUDE.md 第3章・第9章）。
+// 値を変えるときはここだけ。提供元・モデルの差し替えもここ。
+
+export const CONFIG = {
+  AI: {
+    provider: 'gemini',
+    model: 'gemini-2.5-flash',            // Flashクラス。差し替え可能
+    timeoutMs: 45_000,
+    temperature: 0.6,
+  },
+
+  // 推定費用の単価（円 / 100万トークン）。実際より少し高め（安全側）に置く。料金改定時は更新すること。
+  PRICING_JPY_PER_MTOKENS: { input: 60, output: 450 },
+
+  // 月額上限（円）。利用者が profiles.monthly_budget_jpy で上書きできる。
+  MONTHLY_BUDGET_JPY: 3000,
+  BUDGET_WARN_LEVELS: [0.7, 0.9],
+
+  LIMITS: {
+    MAX_TURNS_PER_LESSON: 40,            // 1授業の最大ターン数
+    MAX_OUTPUT_TOKENS_CHAT: 700,         // 1回の最大出力トークン（授業中）
+    MAX_OUTPUT_TOKENS_START: 700,
+    MAX_OUTPUT_TOKENS_END: 4000,         // 授業終了JSON
+    MAX_CONTEXT_MESSAGES: 20,            // AIに渡す直近メッセージ数
+    MAX_USER_MESSAGE_CHARS: 1000,
+    MAX_TRANSCRIPT_CHARS_FOR_END: 14000, // 授業終了時にAIへ渡す記録の上限（超過分は古い方を切る）
+    CONTEXT_ITEMS: { vocabulary: 12, grammar: 4, letters: 4, mistakes: 6 },
+    END_AI_ATTEMPTS: 2,                  // JSON検証に失敗したときの再試行を含む最大回数
+  },
+
+  // 異常検知: 短時間に呼び出しが集中したら一時停止
+  RATE_LIMIT: { MAX_CALLS: 12, WINDOW_SECONDS: 60 },
+
+  TIMEZONE: 'Asia/Bangkok',
+  TIMEZONE_OFFSET: '+07:00',            // 月の境目の計算用（夏時間なし）
+
+  // プロンプト選択: teacher.<target>-for-<native> を優先。母語がこの値のときは teacher.<target> を使う
+  DEFAULT_NATIVE_FOR_PLAIN_PROMPT: 'ja',
+} as const;

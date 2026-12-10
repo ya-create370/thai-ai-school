@@ -1,0 +1,38 @@
+import { LANGUAGE_NAMES, LESSON_END_SCHEMA, PROMPTS } from './generated/prompts.ts';
+import { CONFIG } from './config.ts';
+
+function fill(tpl: string, vars: Record<string, string>): string {
+  return tpl.replace(/\{\{([A-Z_]+)\}\}/g, (_, k) => vars[k] ?? '');
+}
+
+export function teacherPromptName(target: string, native: string): string {
+  const specific = `teacher.${target}-for-${native}`;
+  if (specific in PROMPTS) return specific;
+  if (native === CONFIG.DEFAULT_NATIVE_FOR_PLAIN_PROMPT && `teacher.${target}` in PROMPTS) return `teacher.${target}`;
+  throw new Error(`unsupported_language_pair:${native}->${target}`);
+}
+
+export function buildSystemPrompt(a: { native: string; target: string; profileSummary: string; lessonContext: string }): string {
+  const teacher = PROMPTS[teacherPromptName(a.target, a.native)];
+  const common = fill(PROMPTS['common'], {
+    NATIVE_LANGUAGE_NAME: LANGUAGE_NAMES[a.native] ?? a.native,
+    TARGET_LANGUAGE_NAME: LANGUAGE_NAMES[a.target] ?? a.target,
+    PROFILE_SUMMARY: a.profileSummary || '（まだ要約はありません。初回です）',
+    LESSON_CONTEXT: a.lessonContext,
+  });
+  return `${common}\n\n${teacher}`;
+}
+
+export function startInstruction(): string {
+  return PROMPTS['start-instruction'].trim();
+}
+
+export function buildLessonEndPrompt(a: { profileSummary: string; transcriptText: string }): string {
+  return fill(PROMPTS['lesson-end'], {
+    SCHEMA: JSON.stringify(LESSON_END_SCHEMA),
+    PROFILE_SUMMARY: a.profileSummary || '（なし）',
+    TRANSCRIPT: a.transcriptText,
+  });
+}
+
+export { LESSON_END_SCHEMA };

@@ -1,0 +1,217 @@
+// 3つのEdge Functionの本体ロジック。DB・AIは差し替え可能（テストでは偽物を渡す）。
+import { type CallModel, AiError } from './ai.ts';
+import { budgetStatus, estimateCostJpy, isRateLimited, monthStartIso, type BudgetStatus } from './budget.ts';
+import { CONFIG } from './config.ts';
+import { buildApplyPayload, buildUnsummarizedPayload, plausibleAttempts, type ExistingMaps } from './lessonEnd.ts';
+import { parseJsonLoose, validate } from './jsonschema.ts';
+import { buildLessonEndPrompt, buildSystemPrompt, LESSON_END_SCHEMA, startInstruction } from './prompt.ts';
+import { todayIn } from './srs.ts';
+
+// deno-lint-ignore no-explicit-any
+type AnyRec = Record<string, any>;
+
+export interface Profile { native_language: string; target_language: string; profile_summary: string; monthly_budget_jpy: number | null }
+export interface StartContext {
+  vocabulary: AnyRec[]; grammar: AnyRec[]; letters: AnyRec[];
+  mistakes: { id: string; question: string; correct_answer: string; category: string }[];
+  next_plan: string; last_summary: string;
+}
+export interface LessonRow {
+  id: string; language: string; status: string; turn_count: number; context: AnyRec;
+  transcript: { role: 'user' | 'model'; text: string; at: string }[]; ai_result: AnyRec | null;
+}
+export interface Usage { inputTokens: number; outputTokens: number; costJpy: number }
+
+export interface Repo {
+  getProfile(): Promise<Profile>;
+  usageSince(sinceIso: string): Promise<number>;
+  recentCalls(seconds: number): Promise<number>;
+  logUsage(a: { lessonId: string | null; fn: string; model: string; usage: Usage; status: string }): Promise<void>;
+  loadStartContext(language: string, today: string): Promise<StartContext>;
+  createLesson(a: { language: string; context: AnyRec }): Promise<string>;
+  getLesson(id: string): Promise<LessonRow | null>;
+  appendTurn(id: string, turn: { userText: string; modelText: string; usage: Usage; at: string }): Promise<number>;
+  addLessonUsage(id: string, usage: Usage): Promise<void>;
+  getExisting(language: string, keys: { terms: string[]; patterns: string[]; symbols: string[] }): Promise<ExistingMaps>;
+  saveAiResult(id: string, aiResult: AnyRec): Promise<void>;
+  applyResult(id: string, payload: AnyRec): Promise<AnyRec>;
+}
+
+export interface Deps { repo: Repo; callModel: CallModel; now: () => Date; modelName: string }
+export interface Reply { status: number; body: AnyRec }
+
+const reply = (status: number, body: AnyRec): Reply => ({ status, body });
+
+// ---------- 共通: 予算・異常検知 ----------
+async function gate(d: Deps, profile: Profile): Promise<{ block?: Reply; budget: BudgetStatus }> {
+  const limit = profile.monthly_budget_jpy ?? CONFIG.MONTHLY_BUDGET_JPY;
+  const today = todayIn(CONFIG.TIMEZONE, d.now());
+  const used = await d.repo.usageSince(monthStartIso(today));
+  const budget = budgetStatus(used, limit);
+  if (budget.level === 'exceeded') return { budget, block: reply(402, { error: 'budget_exceeded', budget }) };
+  const recent = await d.repo.recentCalls(CONFIG.RATE_LIMIT.WINDOW_SECONDS);
+  if (isRateLimited(recent)) {
+    return { budget, block: reply(429, { error: 'rate_limited', retry_after_seconds: CONFIG.RATE_LIMIT.WINDOW_SECONDS, budget }) };
+  }
+  return { budget };
+}
+
+async function callAndLog(d: Deps, fn: string, lessonId: string | null, req: Parameters<CallModel>[0], profile: Profile) {
+  const res = await d.callModel(req);
+  const usage: Usage = { inputTokens: res.inputTokens, outputTokens: res.outputTokens,
+    costJpy: estimateCostJpy(res.inputTokens, res.outputTokens) };
+  await d.repo.logUsage({ lessonId, fn, model: d.modelName, usage, status: 'ok' });
+  const today = todayIn(CONFIG.TIMEZONE, d.now());
+  const used = await d.repo.usageSince(monthStartIso(today));
+  const budget = budgetStatus(used, profile.monthly_budget_jpy ?? CONFIG.MONTHLY_BUDGET_JPY);
+  return { text: res.text, usage, budget };
+}
+
+const aiFail = (e: unknown): Reply => {
+  const code = e instanceof AiError ? e.message : 'ai_unavailable';
+  return reply(502, { error: 'ai_unavailable', detail: code });
+};
+
+export function formatLessonContext(c: StartContext): string {
+  const lines: string[] = [];
+  const fmt = (title: string, items: string[]) => { if (items.length) lines.push(`### ${title}`, ...items); };
+  fmt('復習候補（語彙）', c.vocabulary.map((v) => `- ${v.term}（${v.reading || '-'}）= ${v.meaning} [習得度${v.mastery}]`));
+  fmt('復習候補（文法）', c.grammar.map((g) => `- ${g.pattern}: ${g.explanation} [習得度${g.mastery}]`));
+  fmt('復習候補（文字）', c.letters.map((l) => `- ${l.symbol}（${l.reading || '-'}） [習得度${l.mastery}]`));
+  fmt('再テスト対象の誤答', c.mistakes.map((m) => `- [id:${m.id}] 問題: ${m.question} / 正解: ${m.correct_answer} / 分類: ${m.category}`));
+  if (c.last_summary) lines.push('### 前回の授業の要約', c.last_summary);
+  if (c.next_plan) lines.push('### 前回決めた次回計画', c.next_plan);
+  return lines.length ? lines.join('\n') : '（対象データなし。初回授業です）';
+}
+
+// ---------- lesson-start ----------
+export async function lessonStart(d: Deps): Promise<Reply> {
+  const profile = await d.repo.getProfile();
+  const { block, budget } = await gate(d, profile);
+  if (block) return block;
+
+  const today = todayIn(CONFIG.TIMEZONE, d.now());
+  const ctx = await d.repo.loadStartContext(profile.target_language, today);
+  const system = buildSystemPrompt({ native: profile.native_language, target: profile.target_language,
+    profileSummary: profile.profile_summary, lessonContext: formatLessonContext(ctx) });
+
+  let out;
+  try {
+    out = await callAndLog(d, 'lesson-start', null, {
+      system, messages: [{ role: 'user', text: startInstruction() }],
+      maxOutputTokens: CONFIG.LIMITS.MAX_OUTPUT_TOKENS_START }, profile);
+  } catch (e) { return aiFail(e); }
+
+  const lessonId = await d.repo.createLesson({ language: profile.target_language, context: ctx as unknown as AnyRec });
+  // 授業の最初の発話を記録（開始指示は記録しない）
+  await d.repo.appendTurn(lessonId, { userText: '', modelText: out.text, usage: out.usage, at: d.now().toISOString() });
+  return reply(200, { lesson_id: lessonId, message: out.text, turn_count: 0, budget: out.budget,
+    counts: { review_items: ctx.vocabulary.length + ctx.grammar.length + ctx.letters.length, retest_mistakes: ctx.mistakes.length } });
+}
+
+// ---------- lesson-chat ----------
+export async function lessonChat(d: Deps, body: AnyRec): Promise<Reply> {
+  const message = typeof body?.message === 'string' ? body.message.trim() : '';
+  if (!body?.lesson_id || !message) return reply(400, { error: 'bad_request' });
+  if ([...message].length > CONFIG.LIMITS.MAX_USER_MESSAGE_CHARS) return reply(400, { error: 'message_too_long', max: CONFIG.LIMITS.MAX_USER_MESSAGE_CHARS });
+
+  const lesson = await d.repo.getLesson(String(body.lesson_id));
+  if (!lesson) return reply(404, { error: 'lesson_not_found' });
+  if (lesson.status !== 'active') return reply(409, { error: 'lesson_not_active' });
+  if (lesson.turn_count >= CONFIG.LIMITS.MAX_TURNS_PER_LESSON) return reply(409, { error: 'turn_limit_reached', max: CONFIG.LIMITS.MAX_TURNS_PER_LESSON });
+
+  const profile = await d.repo.getProfile();
+  const { block } = await gate(d, profile);
+  if (block) return block;
+
+  const history = lesson.transcript.slice(-CONFIG.LIMITS.MAX_CONTEXT_MESSAGES)
+    .filter((m) => m.text).map((m) => ({ role: m.role, text: m.text }));
+  // Geminiは最初が user である必要がある。先頭が model なら開始指示を補う
+  const messages = [...(history[0]?.role === 'model' ? [{ role: 'user' as const, text: startInstruction() }] : []),
+    ...history, { role: 'user' as const, text: message }];
+  const system = buildSystemPrompt({ native: profile.native_language, target: profile.target_language,
+    profileSummary: profile.profile_summary, lessonContext: formatLessonContext(lesson.context as unknown as StartContext) });
+
+  let out;
+  try {
+    out = await callAndLog(d, 'lesson-chat', lesson.id, { system, messages, maxOutputTokens: CONFIG.LIMITS.MAX_OUTPUT_TOKENS_CHAT }, profile);
+  } catch (e) { return aiFail(e); }
+
+  const turn = await d.repo.appendTurn(lesson.id, { userText: message, modelText: out.text, usage: out.usage, at: d.now().toISOString() });
+  return reply(200, { message: out.text, turn_count: turn, turn_limit: CONFIG.LIMITS.MAX_TURNS_PER_LESSON, budget: out.budget });
+}
+
+// ---------- lesson-end ----------
+export function transcriptToText(t: LessonRow['transcript'], maxChars: number): string {
+  const lines = t.filter((m) => m.text).map((m) => `${m.role === 'user' ? '学習者' : '教師'}: ${m.text}`);
+  let text = lines.join('\n');
+  if ([...text].length > maxChars) text = '（前半省略）\n' + [...text].slice(-maxChars).join('');
+  return text;
+}
+
+export async function lessonEnd(d: Deps, body: AnyRec): Promise<Reply> {
+  if (!body?.lesson_id) return reply(400, { error: 'bad_request' });
+  const lesson = await d.repo.getLesson(String(body.lesson_id));
+  if (!lesson) return reply(404, { error: 'lesson_not_found' });
+  if (lesson.status !== 'active') return reply(200, { status: 'already_ended', lesson_status: lesson.status });
+
+  const profile = await d.repo.getProfile();
+  const skipSummary = body.skip_summary === true;
+
+  const saveUnsummarized = async (reason: string, budget?: BudgetStatus): Promise<Reply> => {
+    try {
+      await d.repo.applyResult(lesson.id, buildUnsummarizedPayload());
+    } catch { return reply(500, { error: 'save_failed' }); }
+    return reply(200, { status: 'saved_unsummarized', reason, budget });
+  };
+
+  if (skipSummary || lesson.turn_count === 0) return await saveUnsummarized(skipSummary ? 'user_skipped' : 'empty_lesson');
+
+  // 1) 検証済みAI結果があれば再利用（再試行でAI費用を二重に払わない）
+  let ai: AnyRec | null = lesson.ai_result && validate(LESSON_END_SCHEMA, lesson.ai_result).length === 0 ? lesson.ai_result : null;
+
+  // 2) なければAIに生成させ、検証する
+  if (!ai) {
+    const { block, budget } = await gate(d, profile);
+    if (block) {
+      // 予算超過: AIは呼ばず、授業記録だけ保存して閉じる（保存は継続できる）
+      if (block.status === 402) return await saveUnsummarized('budget_exceeded', budget);
+      return block;
+    }
+    const prompt = buildLessonEndPrompt({ profileSummary: profile.profile_summary,
+      transcriptText: transcriptToText(lesson.transcript, CONFIG.LIMITS.MAX_TRANSCRIPT_CHARS_FOR_END) });
+    let lastErrors: string[] = [];
+    for (let i = 0; i < CONFIG.LIMITS.END_AI_ATTEMPTS && !ai; i++) {
+      let out;
+      try {
+        out = await callAndLog(d, 'lesson-end', lesson.id, {
+          system: prompt, messages: [{ role: 'user', text: '上記の指示どおりJSONのみを出力してください。' }],
+          maxOutputTokens: CONFIG.LIMITS.MAX_OUTPUT_TOKENS_END, json: true }, profile);
+      } catch (e) { return aiFail(e); }
+      await d.repo.addLessonUsage(lesson.id, out.usage);
+      const parsed = parseJsonLoose(out.text);
+      const errors = parsed === null ? ['not_json'] : validate(LESSON_END_SCHEMA, parsed);
+      if (errors.length === 0) {
+        const p = parsed as AnyRec;
+        if (plausibleAttempts([...p.vocabulary, ...p.grammar, ...p.letters], lesson.turn_count)) ai = p;
+        else errors.push('implausible_attempts');
+      }
+      lastErrors = errors;
+    }
+    if (!ai) return reply(422, { error: 'invalid_ai_output', detail: lastErrors.slice(0, 5) });  // 保存しない。再試行 or 要約なし保存を案内
+    try { await d.repo.saveAiResult(lesson.id, ai); } catch { /* 保存できなくても続行（次の apply で ai_result も保存する） */ }
+  }
+
+  // 3) 習得度・復習日をコードで計算して、1トランザクションで保存
+  const keys = { terms: ai.vocabulary.map((v: AnyRec) => v.term), patterns: ai.grammar.map((g: AnyRec) => g.pattern),
+    symbols: ai.letters.map((l: AnyRec) => l.symbol) };
+  try {
+    const existing = await d.repo.getExisting(lesson.language, keys);
+    const validIds = new Set<string>(((lesson.context as AnyRec).mistakes ?? []).map((m: AnyRec) => String(m.id).toLowerCase()));
+    const payload = buildApplyPayload({ aiResult: ai, existing, validRetestIds: validIds, today: todayIn(CONFIG.TIMEZONE, d.now()) });
+    const res = await d.repo.applyResult(lesson.id, payload);
+    return reply(200, { status: 'saved', summary: ai.summary, next_plan: ai.next_plan, uncertain_items: ai.uncertain_items,
+      counts: { vocabulary: payload.vocabulary.length, grammar: payload.grammar.length, letters: payload.letters.length, mistakes: payload.mistakes.length },
+      already_applied: !!res.already_applied });
+  } catch { return reply(500, { error: 'save_failed' }); }
+}

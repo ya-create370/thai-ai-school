@@ -1,0 +1,104 @@
+{
+  "$comment": "授業終了時にAIが返すJSON。保存前に supabase/functions/_shared/jsonschema.ts で検証する。復習日・習得度はこの値から『コード』が計算する。",
+  "type": "object",
+  "required": ["summary", "next_plan", "profile_summary", "vocabulary", "grammar", "letters", "mistakes", "retests", "skills", "uncertain_items"],
+  "additionalProperties": false,
+  "properties": {
+    "summary": { "type": "string", "maxLength": 600 },
+    "next_plan": { "type": "string", "maxLength": 500 },
+    "profile_summary": { "type": "string", "maxLength": 900 },
+    "vocabulary": {
+      "type": "array", "maxItems": 30,
+      "items": {
+        "type": "object",
+        "required": ["term", "reading", "meaning", "attempts", "correct", "hint_used"],
+        "additionalProperties": false,
+        "properties": {
+          "term": { "type": "string", "minLength": 1, "maxLength": 80 },
+          "reading": { "type": "string", "maxLength": 120 },
+          "readings": { "type": "object", "additionalProperties": { "type": "string", "maxLength": 120 } },
+          "prosody": { "type": "string", "maxLength": 80 },
+          "meaning": { "type": "string", "minLength": 1, "maxLength": 200 },
+          "example": { "type": "string", "maxLength": 300 },
+          "attempts": { "type": "integer", "minimum": 0, "maximum": 10 },
+          "correct": { "type": "integer", "minimum": 0, "maximum": 10 },
+          "hint_used": { "type": "boolean" }
+        }
+      }
+    },
+    "grammar": {
+      "type": "array", "maxItems": 15,
+      "items": {
+        "type": "object",
+        "required": ["pattern", "explanation", "attempts", "correct", "hint_used"],
+        "additionalProperties": false,
+        "properties": {
+          "pattern": { "type": "string", "minLength": 1, "maxLength": 120 },
+          "explanation": { "type": "string", "maxLength": 400 },
+          "example": { "type": "string", "maxLength": 300 },
+          "attempts": { "type": "integer", "minimum": 0, "maximum": 10 },
+          "correct": { "type": "integer", "minimum": 0, "maximum": 10 },
+          "hint_used": { "type": "boolean" }
+        }
+      }
+    },
+    "letters": {
+      "type": "array", "maxItems": 30,
+      "items": {
+        "type": "object",
+        "required": ["symbol", "reading", "attempts", "correct", "hint_used"],
+        "additionalProperties": false,
+        "properties": {
+          "symbol": { "type": "string", "minLength": 1, "maxLength": 8 },
+          "reading": { "type": "string", "maxLength": 80 },
+          "readings": { "type": "object", "additionalProperties": { "type": "string", "maxLength": 80 } },
+          "note": { "type": "string", "maxLength": 200 },
+          "attempts": { "type": "integer", "minimum": 0, "maximum": 10 },
+          "correct": { "type": "integer", "minimum": 0, "maximum": 10 },
+          "hint_used": { "type": "boolean" }
+        }
+      }
+    },
+    "mistakes": {
+      "type": "array", "maxItems": 20,
+      "items": {
+        "type": "object",
+        "required": ["question", "user_answer", "correct_answer", "reason", "category"],
+        "additionalProperties": false,
+        "properties": {
+          "question": { "type": "string", "minLength": 1, "maxLength": 300 },
+          "user_answer": { "type": "string", "maxLength": 300 },
+          "correct_answer": { "type": "string", "maxLength": 300 },
+          "reason": { "type": "string", "maxLength": 400 },
+          "category": { "type": "string", "enum": ["prosody", "vocabulary", "grammar", "context"] }
+        }
+      }
+    },
+    "retests": {
+      "type": "array", "maxItems": 20,
+      "items": {
+        "type": "object",
+        "required": ["mistake_id", "correct"],
+        "additionalProperties": false,
+        "properties": {
+          "mistake_id": { "type": "string", "pattern": "^[0-9a-fA-F-]{36}$" },
+          "correct": { "type": "boolean" }
+        }
+      }
+    },
+    "skills": {
+      "type": "array", "maxItems": 10,
+      "items": {
+        "type": "object",
+        "required": ["skill", "level"],
+        "additionalProperties": false,
+        "properties": {
+          "skill": { "type": "string", "minLength": 1, "maxLength": 60 },
+          "level": { "type": "integer", "minimum": 0, "maximum": 5 },
+          "note": { "type": "string", "maxLength": 200 }
+        }
+      }
+    },
+    "uncertain_items": { "type": "array", "maxItems": 20, "items": { "type": "string", "maxLength": 200 } }
+  }
+}
