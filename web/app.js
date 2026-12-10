@@ -423,17 +423,26 @@ function renderLesson() {
   };
   // 先生（Live）の声は学習言語の発音が不自然なため、返事の中の学習言語の語句を、端末の標準の声でお手本として再生する
   const speakExample = (seg, done) => {
-    if (!('speechSynthesis' in window)) { done?.(); return; }
-    const u = new SpeechSynthesisUtterance(seg); const sp = speechCfg();
-    u.lang = sp.lang; const v = voiceFor(sp.lang); if (v) u.voice = v; u.rate = sp.rate;
-    u.onend = u.onerror = () => done?.();
-    window.speechSynthesis.speak(u);
+    // iPhoneは、マイクを開いている間、読み上げの「終わった」合図が来ないことがある。時間切れでも必ず先へ進む
+    let finished = false;
+    const finish = () => { if (finished) return; finished = true; clearTimeout(guard); done?.(); };
+    const guard = setTimeout(finish, Math.min(9000, 2500 + seg.length * 220));
+    if (!('speechSynthesis' in window)) { finish(); return; }
+    try {
+      window.speechSynthesis.cancel(); window.speechSynthesis.resume?.();
+      const u = new SpeechSynthesisUtterance(seg); const sp = speechCfg();
+      u.lang = sp.lang; const v = voiceFor(sp.lang); if (v) u.voice = v; u.rate = sp.rate;
+      u.onend = u.onerror = finish;
+      window.speechSynthesis.speak(u);
+    } catch { finish(); }
   };
   function playExamples(segs) {
     if (!live || !segs.length) return;
     live.mute(true);
-    const next = (i) => { if (!live || i >= segs.length) { live?.mute(false); return; } speakExample(segs[i], () => setTimeout(() => next(i + 1), 250)); };
+    const unmute = () => live?.mute(false);
+    const next = (i) => { if (!live || i >= segs.length) { unmute(); return; } speakExample(segs[i], () => setTimeout(() => next(i + 1), 250)); };
     live.whenIdle(() => next(0));
+    setTimeout(unmute, 25000);          // 何があっても25秒後にはマイクを戻す
   }
   function exampleChips(bubbleEl, segs) {
     if (!bubbleEl || !segs.length) return;
