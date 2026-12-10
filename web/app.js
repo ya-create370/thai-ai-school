@@ -241,19 +241,33 @@ function renderLesson() {
   };
   const recLang = () => (V.speakTarget ? speechCfg().lang : nativeSpeech().lang);
   function stopListening() { try { V.rec?.abort(); } catch { /* 既に停止 */ } V.listening = false; micBtn.textContent = t('voice.mic'); micBtn.classList.remove('on'); }
+  let retries = 0;
   function startListening() {
     if (!SR) { err.textContent = t('voice.unsupported'); return; }
     if (V.listening) return;
     stopSpeaking(); err.textContent = '';
     const r = new SR(); V.rec = r;
-    r.lang = recLang(); r.interimResults = true; r.continuous = false;
-    let finalText = '';
+    r.lang = recLang(); r.interimResults = true; r.continuous = true;   // 息継ぎで途中終了しない
+    let lastText = '', silenceTimer = null, restart = false;
+    const SILENCE_MS = 1500;                                           // 話し終えてからの無音で確定
     r.onresult = (ev) => {
-      let txt = ''; for (const res of ev.results) { txt += res[0].transcript; if (res.isFinal) finalText = txt; }
+      let txt = ''; for (const res of ev.results) txt += res[0].transcript;
+      lastText = txt; retries = 0;
       input.value = txt; store.set(draftKey, txt);
+      clearTimeout(silenceTimer);
+      silenceTimer = setTimeout(() => { try { r.stop(); } catch { /* 停止済み */ } }, SILENCE_MS);
     };
-    r.onerror = (ev) => { err.textContent = ev.error === 'not-allowed' || ev.error === 'service-not-allowed' ? t('voice.denied') : ev.error === 'no-speech' || ev.error === 'aborted' ? (ev.error === 'no-speech' ? t('voice.nospeech') : '') : t('voice.error'); };
-    r.onend = () => { stopListening(); if (finalText.trim() && V.hands) form.requestSubmit(); };
+    r.onerror = (ev) => {
+      if (ev.error === 'no-speech' && V.hands && retries < 3) { restart = true; retries += 1; return; }   // 会話モードでは聞き直す
+      err.textContent = ev.error === 'not-allowed' || ev.error === 'service-not-allowed' ? t('voice.denied')
+        : ev.error === 'no-speech' ? t('voice.nospeech') : ev.error === 'aborted' ? '' : t('voice.error');
+      if (ev.error !== 'no-speech') V.hands = false;
+    };
+    r.onend = () => {
+      clearTimeout(silenceTimer); stopListening();
+      if (restart && !lastText.trim()) { setTimeout(startListening, 300); return; }
+      if (lastText.trim() && V.hands) form.requestSubmit();
+    };
     try { r.start(); V.listening = true; micBtn.textContent = t('voice.stop'); micBtn.classList.add('on'); err.textContent = t('voice.listening'); }
     catch { err.textContent = t('voice.error'); }
   }
