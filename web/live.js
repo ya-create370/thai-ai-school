@@ -9,6 +9,8 @@ const OUT_RATE = 24000;
 export const canLive = () => !!(navigator.mediaDevices?.getUserMedia && (window.AudioContext || window.webkitAudioContext) && window.WebSocket);
 
 const isMobile = () => /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform));
+const ECHO_HOLD_MS = 700;          // 再生が終わってからマイクを戻すまでの余韻の時間
+const LATE_TRANSCRIPT_MS = 800;    // 返事のあとに届く聞き取り文字を待つ時間
 const MIC_GAIN = 2.5;   // スマホのマイクは入力が小さいので持ち上げる（クリップは floatToPcm16 が抑える）
 
 /**
@@ -38,7 +40,7 @@ export async function startLive({ token, model, bargeIn = false, prepared }, han
   ctx.onstatechange = () => { if (ctx.state === 'suspended' || ctx.state === 'interrupted') ctx.resume?.(); };
 
   const ws = new WebSocket(`${WS_BASE}?access_token=${encodeURIComponent(token)}`);
-  let closed = false, ready = false, muted = false, lastMsgAt = Date.now(), speakingState = false;
+  let quietUntil = 0, closed = false, ready = false, muted = false, lastMsgAt = Date.now(), speakingState = false;
   let userText = '', modelText = '';
   let sources = [], nextTime = 0, speakingUntil = 0, lastVoiceAt = 0, awaiting = false;
 
@@ -70,16 +72,19 @@ export async function startLive({ token, model, bargeIn = false, prepared }, han
     for (let i = 0; i < raw.length; i += 8) sum += raw[i] * raw[i];
     const rms = Math.sqrt(sum / (raw.length / 8));
     handlers.onLevel?.(Math.min(1, rms * MIC_GAIN * 6));
-    if (muted || (!bargeIn && isPlaying())) return;
+    // 再生中と、再生が終わった直後（部屋の反響・スピーカーの余韻）は送らない。先生やお手本の声を自分の声と誤認するのを防ぐ
+    if (!bargeIn && isPlaying()) quietUntil = Date.now() + ECHO_HOLD_MS;
+    if (muted || (!bargeIn && Date.now() < quietUntil)) return;
     if (rms * MIC_GAIN > 0.02) { lastVoiceAt = Date.now(); awaiting = true; }   // 最後に声が出た時刻（遅れの計測用）
     const x = new Float32Array(raw.length); for (let i = 0; i < raw.length; i++) x[i] = raw[i] * MIC_GAIN;
     const pcm = floatToPcm16(downsample(x, ctx.sampleRate, IN_RATE));
     ws.send(JSON.stringify({ realtimeInput: { audio: { data: bytesToB64(pcm), mimeType: `audio/pcm;rate=${IN_RATE}` } } }));
   };
 
-  const flushTurn = (u) => {
-    const user = cleanTranscript(userText), mdl = cleanTranscript(modelText);
-    userText = ''; modelText = '';
+  const flushTurn = (u, mdlRaw) => {
+    if (mdlRaw === undefined) { mdlRaw = modelText; modelText = ''; }
+    const user = cleanTranscript(userText), mdl = cleanTranscript(mdlRaw);
+    userText = '';
     const { input, output } = liveUsageTokens(u);
     if (user || mdl || input || output) handlers.onTurn?.({ user, model: mdl, input, output });
   };
@@ -96,7 +101,12 @@ export async function startLive({ token, model, bargeIn = false, prepared }, han
     if (sc.inputTranscription?.text) { userText += sc.inputTranscription.text; handlers.onUser?.(cleanTranscript(userText)); }
     if (sc.outputTranscription?.text) { modelText += sc.outputTranscription.text; handlers.onModel?.(cleanTranscript(modelText)); }
     for (const p of sc.modelTurn?.parts || []) if (p.inlineData?.data) play(p.inlineData.data);
-    if (sc.turnComplete) { const u = lastUsage; lastUsage = null; flushTurn(u); speakingState = false; state('listening'); }
+    if (sc.turnComplete) {
+      const u = lastUsage; lastUsage = null; speakingState = false; state('listening');
+      // 聞き取った文字は返事より遅れて届くことがある。次の発話に混ざらないよう、先生の分を確保して少し待つ
+      const mdl = modelText; modelText = '';
+      if (userText) flushTurn(u, mdl); else setTimeout(() => { if (!closed) flushTurn(u, mdl); }, LATE_TRANSCRIPT_MS);
+    }
   };
   // 見張り: 返事の途中で通信が6秒止まったら、固まったままにせず聞く状態へ戻す（再生が終わっていることが条件）
   const watchdog = setInterval(() => {
@@ -116,7 +126,7 @@ export async function startLive({ token, model, bargeIn = false, prepared }, han
   ws.onclose = (e) => finish(ready ? 'closed' : `connect_failed:${e.code}`);
   ws.onerror = () => { /* onclose で処理 */ };
   return {
-    mute: (b) => { muted = !!b; },                                                    // 端末の声（お手本）を再生している間はマイクを送らない
+    mute: (b) => { muted = !!b; if (!b) quietUntil = Date.now() + ECHO_HOLD_MS; },                                                    // 端末の声（お手本）を再生している間はマイクを送らない
     whenIdle: (cb) => setTimeout(() => { if (!closed) cb(); }, Math.max(0, (speakingUntil - ctx.currentTime) * 1000) + 150),   // 先生の声が終わってから呼ぶ
     // 録音済みの音声（wav等）を、Liveと同じ音声経路で再生する。iPhoneは、マイクを開いたままだと端末の読み上げが鳴らないことがあるため
     playBuffer: async (ab) => {

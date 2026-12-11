@@ -2,6 +2,8 @@
 import { chunkForTts, cleanForSpeech, splitByScript, targetSegments, toPlayable } from './speech.js';
 import { barChart, lessonStats, lineChart, masteryDistribution } from './charts.js';
 import { canLive, prepareLive, startLive } from './live.js';
+import { milestone, pickIndex, streakDays, timeOfDay } from './cheer.js';
+import { mascotSvg } from './mascot.js';
 import { canRecord, closeMic, openMic, recordUtterance } from './recorder.js';
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
 
@@ -38,6 +40,9 @@ const store = {
 };
 const todayStr = () => new Intl.DateTimeFormat('en-CA', { timeZone: cfg.TIMEZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 const monthStart = () => `${todayStr().slice(0, 7)}-01T00:00:00${cfg.TIMEZONE_OFFSET}`;
+const dayOf = (iso) => new Intl.DateTimeFormat('en-CA', { timeZone: cfg.TIMEZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso));
+const hourNow = () => Number(new Intl.DateTimeFormat('en-GB', { timeZone: cfg.TIMEZONE, hour: '2-digit', hour12: false }).format(new Date())) % 24;
+function mascotEl(mood, cls = '') { const el = h('div', { class: `mascot ${cls}`.trim() }); el.innerHTML = mascotSvg(mood); return el; }   // 固定のSVG（外部入力なし）
 const spinner = () => h('p', { class: 'muted center', role: 'status' }, t('common.loading'));
 
 /* ---------- Edge Function 呼び出し ---------- */
@@ -116,7 +121,7 @@ async function renderHome() {
   const lang = p.target_language;
   const today = todayStr();
   const cnt = (table, build) => build(sb.from(table).select('id', { count: 'exact', head: true }).eq('language', lang));
-  const [ls, due1, due2, due3, mis, active, used, recent] = await Promise.all([
+  const [ls, due1, due2, due3, mis, active, used, recent, days] = await Promise.all([
     sb.from('learning_state').select('*').eq('language', lang).maybeSingle(),
     cnt('vocabulary', (q) => q.lte('next_review_date', today)),
     cnt('grammar', (q) => q.lte('next_review_date', today)),
@@ -125,6 +130,7 @@ async function renderHome() {
     sb.from('lessons').select('id').eq('status', 'active').order('started_at', { ascending: false }).limit(1).maybeSingle(),
     sb.rpc('usage_since', { p_since: monthStart() }),
     sb.from('lessons').select('id,started_at,status,turn_count,summary').eq('language', lang).order('started_at', { ascending: false }).limit(5),
+    sb.from('lessons').select('started_at').eq('language', lang).gte('started_at', new Date(Date.now() - 120 * 86400000).toISOString()).order('started_at', { ascending: false }).limit(300),
   ]);
   const limit = p.monthly_budget_jpy ?? cfg.MONTHLY_BUDGET_JPY_DEFAULT;
   const usedJpy = Number(used.data ?? 0);
@@ -144,9 +150,24 @@ async function renderHome() {
     (recent.data || []).length ? recent.data.map((l) => h('div', { class: 'item' },
       h('div', { class: 'row between' }, h('b', {}, fmtDay(l.started_at)), h('span', { class: 'chip' }, t('home.recent_turns', { n: l.turn_count }))),
       l.summary && h('div', { class: 'muted recent-summary' }, l.summary))) : h('p', { class: 'muted' }, t('home.recent_none')));
+  const lessonDays = (days.data || []).map((x) => dayOf(x.started_at));
+  const streak = streakDays(lessonDays, today);
+  const doneToday = lessonDays.includes(today);
+  const everLessons = (ls.data?.lesson_count ?? 0) > 0 || lessonDays.length > 0;
+  const away = everLessons && !doneToday && streak === 0;                   // 昨日も今日も授業なし
+  const cheerLine = !everLessons ? t('cheer.first')
+    : away ? t('cheer.welcome_back')
+    : milestone(streak) ? t('cheer.milestone', { n: streak })
+    : doneToday ? t('cheer.today_done')
+    : t(`cheer.daily.${pickIndex(today, 10) + 1}`);
   const startCard = h('section', { class: 'hero' },
-    h('p', { class: 'hero-th', lang: p.target_language }, t('home.greeting_target')),
-    h('p', { class: 'hero-lead' }, t('home.greeting')),
+    h('div', { class: 'hero-top' },
+      mascotEl(doneToday ? 'cheer' : away ? 'rest' : 'happy'),
+      h('div', {},
+        h('p', { class: 'hero-th', lang: p.target_language }, t('home.greeting_target')),
+        h('p', { class: 'hero-lead' }, t(`cheer.hello.${timeOfDay(hourNow())}`)))),
+    h('p', { class: 'hero-cheer' }, cheerLine),
+    streak > 0 && h('p', { class: 'streak' }, `🔥 ${t('cheer.streak', { n: streak })}`),
     startBtn);
   mount(...shell('home',
     pending && h('div', { class: 'banner warn90', role: 'alert' },
@@ -566,9 +587,20 @@ async function endLesson(lessonId, opts = {}) {
       h('button', { class: 'ghost', onclick: () => renderHome() }, t('common.back')))));
 }
 
-function renderResult(b) {
+async function renderResult(b) {
   const c = b.counts;
+  const today = todayStr();
+  let streak = 0;
+  try {   // 連続日数（取れなければ表示しないだけ）
+    const { data } = await sb.from('lessons').select('started_at').gte('started_at', new Date(Date.now() - 120 * 86400000).toISOString()).limit(300);
+    streak = streakDays((data || []).map((x) => dayOf(x.started_at)), today);
+  } catch { /* 表示しないだけ */ }
   mount(...shell('home',
+    h('section', { class: 'hero cheer-card' },
+      mascotEl('cheer', 'big'),
+      h('p', { class: 'hero-lead' }, t(`cheer.done.${pickIndex(`${today}${b.lesson_id || b.summary || ''}`, 6) + 1}`)),
+      streak > 0 && h('p', { class: 'streak' }, `🔥 ${milestone(streak) ? t('cheer.milestone', { n: streak }) : t('cheer.done.streak', { n: streak })}`),
+      h('p', { class: 'hero-sub' }, t('cheer.done.next'))),
     h('section', { class: 'card' },
       h('h2', {}, b.status === 'saved_unsummarized' ? t('lesson.result.saved_unsummarized') : t('lesson.result.saved')),
       b.status === 'saved_unsummarized' && b.reason === 'budget_exceeded' && h('p', { class: 'muted' }, t('budget.exceeded')),
