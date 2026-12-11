@@ -3,7 +3,7 @@ import { chunkForTts, cleanForSpeech, splitByScript, targetSegments, toPlayable 
 import { barChart, lessonStats, lineChart, masteryDistribution } from './charts.js';
 import { canLive, prepareLive, startLive } from './live.js';
 import { milestone, pickIndex, streakDays, timeOfDay } from './cheer.js';
-import { mascotSrc } from './mascot.js';
+import { mascotSrc, mascotTierSrc, tierOf } from './mascot.js';
 import { review as srsReview } from './srs.js';
 import { buildReport } from './report.js';
 import { levelState, masteryScore } from './levels.js';
@@ -46,7 +46,13 @@ const todayStr = () => new Intl.DateTimeFormat('en-CA', { timeZone: cfg.TIMEZONE
 const monthStart = () => `${todayStr().slice(0, 7)}-01T00:00:00${cfg.TIMEZONE_OFFSET}`;
 const dayOf = (iso) => new Intl.DateTimeFormat('en-CA', { timeZone: cfg.TIMEZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso));
 const hourNow = () => Number(new Intl.DateTimeFormat('en-GB', { timeZone: cfg.TIMEZONE, hour: '2-digit', hour12: false }).format(new Date())) % 24;
-const mascotEl = (mood, cls = '') => h('div', { class: `mascot ${cls}`.trim() }, h('img', { src: mascotSrc(mood), alt: t('home.mascot_name'), width: 384, height: 384, decoding: 'async' }));
+// レベルに合わせて衣装（段階ごとの絵があれば使う。なければ基本の絵）と、輝き・レベル表示を変える
+function mascotEl(mood, cls = '') {
+  const tier = S.lv ? tierOf(S.lv) : 0;
+  const img = h('img', { src: tier ? mascotTierSrc(mood, tier) : mascotSrc(mood), alt: t('home.mascot_name'), width: 384, height: 384, decoding: 'async' });
+  img.addEventListener('error', () => { const base = mascotSrc(mood); if (!img.src.endsWith(base)) img.src = base; }, { once: true });
+  return h('div', { class: `mascot ${cls}`.trim(), 'data-tier': tier || false }, img, tier && cls !== 'small' && h('span', { class: 'mascot-lv' }, t('level.lv', { n: S.lv })));
+}
 const spinner = () => h('p', { class: 'muted center', role: 'status' }, t('common.loading'));
 
 /* ---------- Edge Function 呼び出し ---------- */
@@ -158,6 +164,7 @@ async function renderHome() {
     sb.from('vocabulary').select('mastery').eq('language', lang).limit(5000),
     loadLevels(lang),
   ]);
+  if (levels) S.lv = levelState(levels, masteryScore(vmast.data || [])).level.lv;
   const limit = p.monthly_budget_jpy ?? cfg.MONTHLY_BUDGET_JPY_DEFAULT;
   const usedJpy = Number(used.data ?? 0);
   const ratio = limit > 0 ? usedJpy / limit : 1;
@@ -719,7 +726,7 @@ async function renderKarte() {
 async function renderLevels(body, lang) {
   const [levels, vm] = await Promise.all([loadLevels(lang), sb.from('vocabulary').select('mastery').eq('language', lang).limit(5000)]);
   if (!levels) { body.append(h('p', { class: 'muted' }, t('common.none'))); return; }
-  const score = masteryScore(vm.data || []); const st = levelState(levels, score);
+  const score = masteryScore(vm.data || []); const st = levelState(levels, score); S.lv = st.level.lv;
   body.append(levelCard(levels, score, { link: false }), h('p', { class: 'muted small' }, t('level.explain')),
     levels.map((l) => h('div', { class: `item level-row${l.lv === st.level.lv ? ' current' : ''}${l.lv < st.level.lv || st.done ? ' passed' : ''}` },
       h('div', { class: 'row between' }, h('b', {}, `${t('level.lv', { n: l.lv })}　${l.name}`), h('span', { class: 'chip' }, l.lv === st.level.lv && !st.done ? t('level.here') : l.stage)),

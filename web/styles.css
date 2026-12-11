@@ -163,3 +163,15 @@ main.lesson { padding-bottom: 150px; }
 
 .level-name { font-size: 20px; margin: 4px 0 8px; } .level-card .meter { margin: 6px 0; }
 .level-row.current { border: 2px solid var(--gold); border-radius: 12px; background: var(--card); } .level-row.passed { opacity: .65; }
+
+/* マスコットの輝き（衣装の絵が無い間も、レベルが上がるほど豪華に見える） */
+.mascot { position: relative; }
+.mascot-lv { position: absolute; left: 50%; bottom: -6px; transform: translateX(-50%); padding: 1px 10px; border-radius: 999px; background: var(--gold); color: #1c1500; font-size: 12px; font-weight: 800; white-space: nowrap; }
+.mascot[data-tier="2"] img { filter: drop-shadow(0 0 5px rgba(233,196,106,.55)); }
+.mascot[data-tier="3"] img { filter: drop-shadow(0 0 8px rgba(233,196,106,.7)); }
+.mascot[data-tier="4"] img { filter: drop-shadow(0 0 11px rgba(233,196,106,.8)); }
+.mascot[data-tier="5"] img { filter: drop-shadow(0 0 14px rgba(240,212,138,.9)); }
+.mascot[data-tier="6"] img { filter: drop-shadow(0 0 18px rgba(240,212,138,.95)) drop-shadow(0 0 4px #fff3c4); }
+.mascot[data-tier="7"] img { filter: drop-shadow(0 0 22px rgba(255,226,140,1)) drop-shadow(0 0 6px #fff3c4); animation: shine 3s ease-in-out infinite; }
+@keyframes shine { 50% { filter: drop-shadow(0 0 30px rgba(255,226,140,1)) drop-shadow(0 0 10px #fff3c4); } }
+@media (prefers-reduced-motion: reduce) { .mascot[data-tier="7"] img { animation: none; } }

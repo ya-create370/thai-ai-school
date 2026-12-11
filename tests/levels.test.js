@@ -19,3 +19,8 @@ test('レベル判定: 修了の目安に届くと次のレベル。進捗と残
   const c = levelState(levels, 30); assert.equal(c.level.lv, 2); assert.equal(c.progress, 0);
   const d = levelState(levels, 99999); assert.equal(d.level.lv, 21); assert.equal(d.next, null); assert.equal(d.done, true);
 });
+
+import { tierOf } from '../web/mascot.js';
+test('衣装の段階: 3レベルごとに1〜7', () => {
+  assert.deepEqual([1, 3, 4, 9, 10, 18, 19, 21, 99].map(tierOf), [1, 1, 2, 3, 4, 6, 7, 7, 7]);
+});
