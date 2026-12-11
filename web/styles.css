@@ -50,7 +50,7 @@ label { display: block; margin: 8px 0; font-size: 14px; color: var(--muted); } l
 @media (prefers-color-scheme: dark) { .banner { background: #4a3b10; color: #ffe9a8; } .banner.warn90, .banner.exceeded { background: #4a1f1b; color: #ffd0cb; } }
 .meter { height: 10px; border-radius: 6px; background: var(--line); overflow: hidden; }
 .meter i { display: block; height: 100%; background: var(--brand); } .meter i.warn70 { background: var(--warn); } .meter i.warn90, .meter i.exceeded { background: var(--bad); }
-.tabs { position: fixed; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(3, 1fr); background: var(--card);
+.tabs { position: fixed; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(5, 1fr); background: var(--card);
   border-top: 1px solid var(--line); padding-bottom: var(--safe-b); z-index: 6; }
 .tabs button { border: 0; border-radius: 0; background: transparent; min-height: 56px; color: var(--muted); }
 .tabs button.active { color: var(--brand); font-weight: 700; }
@@ -116,7 +116,7 @@ main.lesson { padding-bottom: 150px; }
   .top { padding-left: calc((100% - 1040px) / 2 + 16px); padding-right: calc((100% - 1040px) / 2 + 16px); min-height: 60px; }
   main { max-width: 1040px; padding: 24px 16px; }
   .tabs { top: 0; bottom: auto; left: 50%; transform: translateX(-50%); width: 1040px; max-width: 100%; height: 60px; background: transparent;
-    border: 0; box-shadow: none; grid-template-columns: repeat(3, auto); justify-content: end; padding-right: 16px; pointer-events: none; }
+    border: 0; box-shadow: none; grid-template-columns: repeat(5, auto); justify-content: end; padding-right: 16px; pointer-events: none; }
   .tabs button { pointer-events: auto; min-height: 44px; padding: 0 18px; border-radius: 10px; align-self: center; }
   .tabs button.active { background: var(--gold-bg); color: var(--gold-ink); }
   .home-grid { display: grid; grid-template-columns: 1.5fr 1fr; gap: 20px; align-items: start; }
@@ -182,3 +182,19 @@ main.lesson { padding-bottom: 150px; }
 
 .mascot.wide { width: auto; aspect-ratio: 5 / 4; }   /* 応援の絵は横長（640×512） */
 .mascot.wide .mascot-lv { left: 42%; }
+
+/* お気に入り・通訳・写真 */
+.fav-btn { background: transparent; border: 0; font-size: 26px; line-height: 1; min-height: 44px; min-width: 44px; color: var(--gold); padding: 0; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.file-btn { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 56px; border-radius: 14px; border: 1.5px solid var(--brand); color: var(--brand); font-weight: 700; cursor: pointer; text-align: center; }
+.photo-preview { width: 100%; max-height: 260px; object-fit: contain; border-radius: 12px; margin: 8px 0; background: #0001; }
+.interp-list { display: flex; flex-direction: column; gap: 10px; margin: 12px 0; }
+.interp-card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 14px; box-shadow: var(--shadow); }
+.interp-card.pending { color: var(--muted); text-align: center; }
+.interp-thai { font-size: 28px; line-height: 1.6; font-weight: 700; margin: 0; } .interp-main { font-size: 20px; margin: 6px 0; } .interp-sub { margin: 0; }
+.interp-card.caption { padding: 10px 14px; } .interp-card.caption .interp-main { font-size: 26px; line-height: 1.5; margin: 0 0 4px; }
+.interp-card.zoom { position: fixed; inset: 0; z-index: 50; border-radius: 0; display: flex; flex-direction: column; justify-content: center; text-align: center; overflow: auto; }
+.interp-card.zoom .interp-thai { font-size: 56px; } .interp-card.zoom .interp-main { font-size: 32px; }
+.warn-chip { background: var(--gold-bg); color: var(--gold-ink); }
+.interp-actions { margin-top: 8px; flex-wrap: wrap; gap: 8px; }
+@media (min-width: 900px) { .interp-card.caption .interp-main { font-size: 34px; } }

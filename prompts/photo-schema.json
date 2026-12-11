@@ -1,0 +1,24 @@
+{
+  "type": "object",
+  "required": ["scene", "items"],
+  "additionalProperties": false,
+  "properties": {
+    "scene": { "type": "string", "maxLength": 300 },
+    "items": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "required": ["term", "reading", "meaning"],
+        "additionalProperties": false,
+        "properties": {
+          "term": { "type": "string", "minLength": 1, "maxLength": 80 },
+          "reading": { "type": "string", "maxLength": 120 },
+          "meaning": { "type": "string", "minLength": 1, "maxLength": 200 },
+          "example": { "type": "string", "maxLength": 200 },
+          "note": { "type": "string", "maxLength": 200 }
+        }
+      }
+    }
+  }
+}

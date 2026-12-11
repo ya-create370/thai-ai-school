@@ -19,6 +19,8 @@ export function render() {
   const levels = {};
   const levelsDir = path.join(root, 'web/levels');
   for (const f of readdirSync(levelsDir).filter((f) => f.endsWith('.json')).sort()) levels[f.replace(/\.json$/, '')] = JSON.parse(readFileSync(path.join(levelsDir, f), 'utf8'));
+  const interpretSchema = JSON.parse(readFileSync(path.join(promptsDir, 'interpret-schema.json'), 'utf8'));
+  const photoSchema = JSON.parse(readFileSync(path.join(promptsDir, 'photo-schema.json'), 'utf8'));
   const levelTestSchema = JSON.parse(readFileSync(path.join(promptsDir, 'level-test-schema.json'), 'utf8'));
   return `// 自動生成: node scripts/sync-shared.mjs （直接編集しない。元は prompts/）
 export const PROMPTS: Record<string, string> = ${JSON.stringify(prompts, null, 2)};
@@ -27,6 +29,10 @@ export const LESSON_END_SCHEMA: any = ${JSON.stringify(schema, null, 2)};
 export const LANGUAGE_NAMES: Record<string, string> = ${JSON.stringify(languages, null, 2)};
 // deno-lint-ignore no-explicit-any
 export const LEVEL_TEST_SCHEMA: any = ${JSON.stringify(levelTestSchema, null, 2)};
+// deno-lint-ignore no-explicit-any
+export const INTERPRET_SCHEMA: any = ${JSON.stringify(interpretSchema, null, 2)};
+// deno-lint-ignore no-explicit-any
+export const PHOTO_SCHEMA: any = ${JSON.stringify(photoSchema, null, 2)};
 // 元は web/levels/（画面と同じ定義）。vocab = そのレベルを修了する目安の習得語数
 export const LEVELS: Record<string, { lv: number; stage: string; name: string; can: string; vocab: number; note: string }[]> = ${JSON.stringify(levels, null, 2)};
 `;

@@ -1,10 +1,10 @@
 // 3つのEdge Functionの本体ロジック。DB・AIは差し替え可能（テストでは偽物を渡す）。
-import { type CallModel, type CallTranscribe, type CallTts, type CreateLiveToken, AiError } from './ai.ts';
+import { type CallMedia, type CallModel, type CallTranscribe, type CallTts, type CreateLiveToken, AiError } from './ai.ts';
 import { budgetStatus, estimateCostJpy, estimateLiveCostJpy, estimateTtsCostJpy, isRateLimited, monthStartIso, type BudgetStatus } from './budget.ts';
 import { CONFIG } from './config.ts';
 import { buildApplyPayload, buildUnsummarizedPayload, plausibleAttempts, type ExistingMaps } from './lessonEnd.ts';
 import { parseJsonLoose, validate } from './jsonschema.ts';
-import { buildLessonEndPrompt, buildLevelTestPrompt, buildLivePrompt, buildSystemPrompt, buildTranscribePrompt, LESSON_END_SCHEMA, LEVELS, LEVEL_TEST_SCHEMA, startInstruction } from './prompt.ts';
+import { buildInterpretPrompt, buildLessonEndPrompt, buildLevelTestPrompt, buildPhotoPrompt, buildLivePrompt, buildSystemPrompt, buildTranscribePrompt, INTERPRET_SCHEMA, LESSON_END_SCHEMA, LEVELS, LEVEL_TEST_SCHEMA, PHOTO_SCHEMA, startInstruction } from './prompt.ts';
 import { todayIn } from './srs.ts';
 
 // deno-lint-ignore no-explicit-any
@@ -50,7 +50,7 @@ export interface Repo {
   finishLevelTest(id: string, a: { answers: number[]; correct: number; total: number; passed: boolean }): Promise<void>;
 }
 
-export interface Deps { repo: Repo; callModel: CallModel; callTts: CallTts; callTranscribe: CallTranscribe; createLiveToken: CreateLiveToken; now: () => Date; modelName: string }
+export interface Deps { repo: Repo; callModel: CallModel; callTts: CallTts; callTranscribe: CallTranscribe; callMedia: CallMedia; createLiveToken: CreateLiveToken; now: () => Date; modelName: string }
 export interface Reply { status: number; body: AnyRec }
 
 const reply = (status: number, body: AnyRec): Reply => ({ status, body });
@@ -404,4 +404,57 @@ export async function levelTestSubmit(d: Deps, body: AnyRec): Promise<Reply> {
   return reply(200, { passed, correct, total: n, pass_ratio: CONFIG.LEVEL_TEST.PASS_RATIO, level: test.level, new_level: newLevel,
     results: test.questions.map((q, i) => ({ question: q.question, choices: q.choices, your_index: answers[i], answer_index: q.answer_index,
       correct: answers[i] === q.answer_index, explanation: q.explanation })) });
+}
+
+
+// ---------- 通訳（音声 → 翻訳）・写真で学ぶ（画像 → 単語） ----------
+async function mediaCall(d: Deps, fn: string, profile: Profile, gateBudget: BudgetStatus, req: Parameters<CallMedia>[0]) {
+  const res = await d.callMedia(req);
+  const usage: Usage = { inputTokens: res.inputTokens, outputTokens: res.outputTokens, costJpy: estimateCostJpy(res.inputTokens, res.outputTokens) };
+  await d.repo.logUsage({ lessonId: null, fn, model: d.modelName, usage, status: 'ok' });   // 失敗した検証でも、使った分は記録する
+  return { text: res.text, budget: budgetStatus(gateBudget.used_jpy + usage.costJpy, profile.monthly_budget_jpy ?? CONFIG.MONTHLY_BUDGET_JPY) };
+}
+
+export async function interpret(d: Deps, body: AnyRec): Promise<Reply> {
+  const direction = body?.direction === 'speak' ? 'speak' : 'listen';
+  const audio = typeof body?.audio === 'string' ? body.audio : '';
+  const mime = typeof body?.mime === 'string' ? body.mime : 'audio/wav';
+  if (!audio || !/^[A-Za-z0-9+/=]+$/.test(audio) || !AUDIO_MIMES.has(mime)) return reply(400, { error: 'bad_request' });
+  if (audio.length > CONFIG.LIMITS.MAX_AUDIO_BASE64_CHARS) return reply(400, { error: 'audio_too_long' });
+  const profile = await d.repo.getProfile();
+  const { block, budget } = await gate(d, profile);
+  if (block) return block;
+  let out;
+  try {
+    out = await mediaCall(d, 'interpret', profile, budget, { system: buildInterpretPrompt({ native: profile.native_language, target: profile.target_language, direction }),
+      text: '音声を通訳してください。', media: { mime, data: audio }, maxOutputTokens: CONFIG.LIMITS.MAX_OUTPUT_TOKENS_INTERPRET, json: true });
+  } catch (e) { return aiFail(e); }
+  const parsed = parseJsonLoose(out.text);
+  if (validate(INTERPRET_SCHEMA, parsed).length) return reply(502, { error: 'invalid_ai_output' });
+  const r = parsed as { source_text: string; translation: string; reading: string; uncertain: boolean };
+  return reply(200, { direction, source_text: r.source_text.trim(), translation: r.translation.trim(), reading: r.reading.trim(),
+    uncertain: r.uncertain, empty: !r.source_text.trim(), budget: out.budget });
+}
+
+const IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+export async function photoLearn(d: Deps, body: AnyRec): Promise<Reply> {
+  const image = typeof body?.image === 'string' ? body.image : '';
+  const mime = typeof body?.mime === 'string' ? body.mime : 'image/jpeg';
+  if (!image || !/^[A-Za-z0-9+/=]+$/.test(image) || !IMAGE_MIMES.has(mime)) return reply(400, { error: 'bad_request' });
+  if (image.length > CONFIG.LIMITS.MAX_IMAGE_BASE64_CHARS) return reply(400, { error: 'image_too_large' });
+  const profile = await d.repo.getProfile();
+  const { block, budget } = await gate(d, profile);
+  if (block) return block;
+  let out;
+  try {
+    out = await mediaCall(d, 'photo-learn', profile, budget, { system: buildPhotoPrompt({ native: profile.native_language, target: profile.target_language }),
+      text: '写真の中の文字から、学習に役立つ語を抽出してください。', media: { mime, data: image }, maxOutputTokens: CONFIG.LIMITS.MAX_OUTPUT_TOKENS_PHOTO, json: true });
+  } catch (e) { return aiFail(e); }
+  const parsed = parseJsonLoose(out.text);
+  if (validate(PHOTO_SCHEMA, parsed).length) return reply(502, { error: 'invalid_ai_output' });
+  const r = parsed as { scene: string; items: AnyRec[] };
+  const seen = new Set<string>();
+  const items = r.items.filter((it) => { const k = String(it.term).trim(); if (!k || seen.has(k)) return false; seen.add(k); return true; })
+    .map((it) => ({ term: String(it.term).trim(), reading: String(it.reading ?? ''), meaning: String(it.meaning), example: String(it.example ?? ''), note: String(it.note ?? '') }));
+  return reply(200, { scene: r.scene, items, budget: out.budget });
 }

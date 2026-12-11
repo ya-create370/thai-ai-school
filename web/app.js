@@ -4,7 +4,8 @@ import { barChart, lessonStats, lineChart, masteryDistribution } from './charts.
 import { canLive, prepareLive, startLive } from './live.js';
 import { milestone, pickIndex, streakDays, timeOfDay } from './cheer.js';
 import { mascotSrc, mascotTierSrc, tierOf } from './mascot.js';
-import { review as srsReview } from './srs.js';
+import { addDays, review as srsReview } from './srs.js';
+import { fileToJpegBase64 } from './image.js';
 import { buildReport } from './report.js';
 import { levelFor, masteryScore } from './levels.js';
 import { W as IG_W, infographicSvg } from './infographic.js';
@@ -87,10 +88,14 @@ function shell(active, ...content) {
   return [
     h('header', { class: 'top' }, h('img', { class: 'brand-mark', src: 'icons/icon-192.png', alt: '', width: 32, height: 32 }), h('h1', {}, t('app.name'))),
     h('main', {}, ...content),
-    h('nav', { class: 'tabs' }, tab('home', t('nav.home')), tab('karte', t('nav.karte')), tab('settings', t('nav.settings'))),
+    h('nav', { class: 'tabs' }, tab('home', t('nav.home')), tab('interpret', t('nav.interpret')), tab('photo', t('nav.photo')), tab('karte', t('nav.karte')), tab('settings', t('nav.settings'))),
   ];
 }
-const go = (view) => ({ home: renderHome, karte: renderKarte, settings: renderSettings }[view] ?? renderHome)();
+const go = (view) => {
+  try { S.onLeave?.(); } catch { /* 後始末の失敗は無視 */ }
+  S.onLeave = null;
+  return ({ home: renderHome, karte: renderKarte, settings: renderSettings, interpret: renderInterpret, photo: renderPhoto }[view] ?? renderHome)();
+};
 const dots = (n) => h('span', { class: 'dots', 'aria-label': `${n}/5` }, '●'.repeat(n) + '○'.repeat(5 - n));
 
 function readingOf(item) {
@@ -700,9 +705,13 @@ async function renderKarte() {
   } else if (S.karteTab === 'report') {
     await renderReport(body, lang);
   } else if (S.karteTab === 'vocabulary') {
-    const { data } = await sb.from('vocabulary').select('*').eq('language', lang).order('updated_at', { ascending: false }).limit(300);
-    body.append(...(data?.length ? data.map((v) => h('div', { class: 'item' },
-      h('div', { class: 'row between' }, h('b', { class: 'term' }, v.term), dots(v.mastery)),
+    let q = sb.from('vocabulary').select('*').eq('language', lang).order('updated_at', { ascending: false }).limit(300);
+    if (S.favOnly) q = q.eq('favorite', true);
+    const { data } = await q;
+    body.append(h('div', { class: 'subtabs', role: 'tablist' }, [false, true].map((f) =>
+      h('button', { role: 'tab', 'aria-selected': !!S.favOnly === f, class: !!S.favOnly === f ? 'active' : '', onclick: () => { S.favOnly = f; renderKarte(); } }, f ? `★ ${t('fav.only')}` : t('fav.all')))),
+      ...(data?.length ? data.map((v) => h('div', { class: 'item' },
+      h('div', { class: 'row between' }, h('b', { class: 'term' }, v.term), h('span', { class: 'row' }, dots(v.mastery), favButton(v))),
       h('div', { class: 'muted' }, [readingOf(v), v.prosody].filter(Boolean).join(' · ')),
       h('div', {}, v.meaning), v.example && h('div', { class: 'muted' }, v.example),
       h('div', { class: 'muted small' }, `${t('karte.correct_wrong', { c: v.correct_count, w: v.wrong_count })} · ${t('karte.next_review')}: ${v.next_review_date || '-'}`))) : [empty()]));
@@ -727,6 +736,141 @@ async function renderKarte() {
       l.summary && h('div', { class: 'pre' }, l.summary),
       l.status === 'active' && h('button', { onclick: () => resumeLesson(l.id) }, t('home.resume')))) : [empty()]));
   }
+}
+
+/* ---------- お気に入り・単語の登録（写真/通訳/単語帳で共通） ---------- */
+const tomorrowStr = () => addDays(todayStr(), 1);
+async function uid() { S.uid = S.uid || (await sb.auth.getUser()).data.user.id; return S.uid; }
+/** 気に入った単語・フレーズを単語帳に登録する（既にあれば上書きしない）。favorite=true ならお気に入りにも付ける。 */
+async function registerWords(lang, items, { favorite = false } = {}) {
+  const user_id = await uid();
+  const rows = items.filter((x) => x.term?.trim()).map((x) => ({ user_id, language: lang, term: x.term.trim(), reading: x.reading || '',
+    readings: x.reading ? { romanization: x.reading } : {}, meaning: x.meaning || '', example: x.example || '', next_review_date: tomorrowStr() }));
+  if (!rows.length) return [];
+  const up = await sb.from('vocabulary').upsert(rows, { onConflict: 'user_id,language,term', ignoreDuplicates: true });
+  if (up.error) throw new Error('register_failed');
+  const terms = rows.map((r) => r.term);
+  if (favorite) { const f = await sb.from('vocabulary').update({ favorite: true }).eq('language', lang).in('term', terms); if (f.error) throw new Error('register_failed'); }
+  const { data, error } = await sb.from('vocabulary').select('*').eq('language', lang).in('term', terms);
+  if (error) throw new Error('register_failed');
+  return data || [];
+}
+/** ★ボタン。押すとお気に入りを切り替えて保存する（失敗したら元に戻して知らせる）。 */
+function favButton(v) {
+  const btn = h('button', { type: 'button', class: 'fav-btn', 'aria-pressed': String(!!v.favorite), 'aria-label': t('fav.toggle') }, v.favorite ? '★' : '☆');
+  btn.addEventListener('click', async (e) => {
+    e.stopPropagation(); btn.disabled = true;
+    const next = !v.favorite;
+    const { error } = await sb.from('vocabulary').update({ favorite: next }).eq('id', v.id);
+    btn.disabled = false;
+    if (error) { showNotice(t('fav.save_failed')); return; }
+    v.favorite = next; btn.textContent = next ? '★' : '☆'; btn.setAttribute('aria-pressed', String(next));
+  });
+  return btn;
+}
+
+/* ---------- 通訳（聞く／話す／字幕） ---------- */
+function renderInterpret() {
+  const lang = (S.profile || { target_language: 'th' }).target_language;
+  const mode = S.imode || 'listen';
+  const list = h('div', { class: 'interp-list', role: 'log', 'aria-live': 'polite' });
+  const status = h('p', { class: 'muted center', role: 'status' });
+  const err = h('p', { class: 'error', role: 'alert' });
+  let running = false, rec = null, wake = null;
+  const stop = () => { running = false; try { rec?.cancel(); } catch { /* 停止済み */ } rec = null; try { wake?.release?.(); } catch { /* 解放済み */ } wake = null; closeMic(); };
+  S.onLeave = stop;
+
+  const cardFor = (res, dir, caption) => {
+    const thai = dir === 'listen' ? res.source_text : res.translation, other = dir === 'listen' ? res.translation : res.source_text;
+    const big = h('div', { class: 'interp-card' + (caption ? ' caption' : '') },
+      caption ? [h('p', { class: 'interp-main' }, other), h('p', { class: 'muted interp-sub', lang }, [thai, res.reading].filter(Boolean).join(t('report.sep')))]
+        : [h('p', { class: 'interp-thai', lang }, thai), res.reading && h('p', { class: 'muted' }, res.reading), h('p', { class: 'interp-main' }, other)],
+      res.uncertain && h('span', { class: 'chip warn-chip' }, t('interp.uncertain')),
+      !caption && h('div', { class: 'row interp-actions' },
+        h('button', { type: 'button', onclick: () => speak(thai) }, `🔊 ${t('cards.listen')}`),
+        h('button', { type: 'button', onclick: () => big.classList.toggle('zoom') }, t('interp.zoom')),
+        h('button', { type: 'button', onclick: async (e) => { e.currentTarget.disabled = true;
+          try { await registerWords(lang, [{ term: thai, reading: res.reading, meaning: other }], { favorite: true }); e.currentTarget.textContent = `★ ${t('fav.saved')}`; }
+          catch { e.currentTarget.disabled = false; showNotice(t('fav.save_failed')); } } }, `☆ ${t('fav.add_phrase')}`)));
+    return big;
+  };
+  const send = async (got, dir, caption) => {
+    const ph = h('div', { class: 'interp-card pending' }, '…');
+    list.append(ph); ph.scrollIntoView?.({ block: 'end' });
+    const r = await callFn('interpret', { audio: got.audio, mime: 'audio/wav', direction: dir });
+    if (!r.ok) { ph.remove(); err.textContent = r.body?.error === 'budget_exceeded' ? t('budget.exceeded') : errText(r.body); if (caption || r.body?.error === 'budget_exceeded') stop(); status.textContent = ''; return; }
+    if (r.body.empty) { ph.remove(); if (!caption) status.textContent = t('voice.nospeech'); return; }
+    err.textContent = '';
+    ph.replaceWith(cardFor(r.body, dir, caption)); list.lastElementChild?.scrollIntoView?.({ block: 'end' });
+  };
+  const oneShot = async (dir) => {
+    if (running) { stop(); status.textContent = ''; return; }
+    err.textContent = ''; running = true;
+    try { await openMic(); } catch { running = false; err.textContent = t('live.mic_denied'); return; }
+    status.textContent = t('interp.listening');
+    rec = recordUtterance(); const got = await rec.promise; rec = null; running = false;
+    if (!got) { status.textContent = t('voice.nospeech'); return; }
+    status.textContent = t('interp.translating'); await send(got, dir, false); if (!err.textContent) status.textContent = '';
+  };
+  const captionBtn = h('button', { class: 'primary big', type: 'button' }, t('interp.caption_start'));
+  captionBtn.addEventListener('click', async () => {
+    if (running) { stop(); captionBtn.textContent = t('interp.caption_start'); status.textContent = ''; return; }
+    err.textContent = ''; running = true;
+    try { await openMic(); } catch { running = false; err.textContent = t('live.mic_denied'); return; }
+    try { wake = await navigator.wakeLock?.request('screen'); } catch { /* 画面を点けたままにできなくても続ける */ }
+    captionBtn.textContent = t('interp.caption_stop'); status.textContent = t('interp.captioning');
+    while (running) {                                   // 発話ごとに区切って訳す（話し終わりを無音で検知）
+      rec = recordUtterance(); const got = await rec.promise; rec = null;
+      if (!running) break;
+      if (got) send(got, 'listen', true);
+    }
+    captionBtn.textContent = t('interp.caption_start');
+  });
+  const modeTabs = h('div', { class: 'subtabs', role: 'tablist' }, ['listen', 'speak', 'caption'].map((m) =>
+    h('button', { role: 'tab', 'aria-selected': m === mode, class: m === mode ? 'active' : '', onclick: () => { stop(); S.imode = m; renderInterpret(); } }, t(`interp.mode.${m}`))));
+  const action = mode === 'caption' ? captionBtn
+    : h('button', { class: 'primary big', type: 'button', onclick: () => oneShot(mode) }, t(`interp.press.${mode}`));
+  mount(...shell('interpret', modeTabs, h('p', { class: 'muted small center' }, t(`interp.help.${mode}`)), action, status, err, list,
+    h('p', { class: 'muted small' }, t('interp.privacy'))));
+}
+
+/* ---------- 写真で学ぶ ---------- */
+async function renderPhoto() {
+  const p = S.profile || await loadProfile(); const lang = p.target_language;
+  const out = h('div'); const status = h('p', { class: 'muted center', role: 'status' }); const err = h('p', { class: 'error', role: 'alert' });
+  const pick = (capture) => h('label', { class: 'file-btn' }, t(capture ? 'photo.take' : 'photo.choose'),
+    h('input', { type: 'file', accept: 'image/*', ...(capture ? { capture: 'environment' } : {}), class: 'visually-hidden',
+      onchange: async (e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) await analyze(f); } }));
+  async function analyze(file) {
+    err.textContent = ''; out.replaceChildren(); status.textContent = t('photo.analyzing');
+    let img;
+    try { img = await fileToJpegBase64(file); } catch { status.textContent = ''; err.textContent = t('photo.read_failed'); return; }
+    const r = await callFn('photo-learn', { image: img.base64, mime: 'image/jpeg' });
+    status.textContent = '';
+    if (!r.ok) { err.textContent = r.body?.error === 'budget_exceeded' ? t('budget.exceeded') : errText(r.body); return; }
+    showResult(r.body, img.preview);
+  }
+  function showResult(res, preview) {
+    const rows = new Map();                                   // term → 登録済みの行
+    const regBtn = (it) => h('button', { type: 'button', onclick: async (e) => {
+      const b = e.currentTarget; b.disabled = true;
+      try { const [row] = await registerWords(lang, [it], { favorite: true }); if (row) rows.set(it.term, row); b.textContent = `★ ${t('fav.saved')}`; }
+      catch { b.disabled = false; showNotice(t('fav.save_failed')); } } }, `☆ ${t('photo.register')}`);
+    const cards = res.items.map((it) => h('div', { class: 'item photo-item' },
+      h('div', { class: 'row between' }, h('b', { class: 'term', lang }, it.term), h('button', { type: 'button', class: 'ghost', onclick: () => speak(it.term), 'aria-label': t('cards.listen') }, '🔊')),
+      it.reading && h('div', { class: 'muted' }, it.reading), h('div', {}, it.meaning),
+      it.example && h('div', { class: 'muted' }, it.example), it.note && h('div', { class: 'muted small' }, it.note), regBtn(it)));
+    const practice = h('button', { class: 'primary', type: 'button', onclick: async (e) => {
+      e.currentTarget.disabled = true;
+      try {
+        const deck = await registerWords(lang, res.items);        // 登録して、その場で練習（単語帳の復習と同じ採点）
+        const box = h('div'); mount(...shell('photo', box)); await renderCards(box, lang, false, deck);
+      } catch { e.currentTarget.disabled = false; showNotice(t('fav.save_failed')); } } }, t('photo.practice'));
+    out.replaceChildren(h('img', { class: 'photo-preview', src: preview, alt: '' }), res.scene && h('p', { class: 'muted' }, res.scene),
+      res.items.length ? [...cards, practice] : h('p', { class: 'muted' }, t('photo.none')));
+  }
+  mount(...shell('photo', h('section', { class: 'card' }, h('h2', {}, t('photo.title')), h('p', { class: 'muted' }, t('photo.help')),
+    h('div', { class: 'row' }, pick(true), pick(false)), h('p', { class: 'muted small' }, t('photo.privacy'))), status, err, out));
 }
 
 /* ---------- 進級テスト ---------- */
@@ -777,17 +921,19 @@ async function renderLevels(body, lang) {
 }
 
 /* ---------- 単語帳（フラッシュカード） ---------- */
-async function renderCards(body, lang, practice = false) {
+async function renderCards(body, lang, practice = false, deckOverride = null) {
   const today = todayStr();
   let q = sb.from('vocabulary').select('*').eq('language', lang).limit(20);
-  q = practice ? q.order('mastery', { ascending: true }).order('updated_at', { ascending: true }) : q.lte('next_review_date', today).order('next_review_date', { ascending: true });
-  const { data, error } = await q;
+  if (practice === 'fav') q = q.eq('favorite', true).order('mastery', { ascending: true });
+  else q = practice ? q.order('mastery', { ascending: true }).order('updated_at', { ascending: true }) : q.lte('next_review_date', today).order('next_review_date', { ascending: true });
+  const { data, error } = deckOverride ? { data: deckOverride, error: null } : await q;
   body.replaceChildren();
   if (error) { body.append(h('p', { class: 'error', role: 'alert' }, t('error.unknown'))); return; }
   const deck = data || [];
   if (!deck.length) {
     body.append(h('section', { class: 'card center' }, mascotEl(practice ? 'happy' : 'joy', 'big'), h('p', {}, t(practice ? 'cards.none_at_all' : 'cards.none_due')),
-      !practice && h('button', { onclick: () => renderCards(body, lang, true) }, t('cards.practice'))));
+      !practice && h('button', { onclick: () => renderCards(body, lang, true) }, t('cards.practice')),
+      practice !== 'fav' && h('button', { onclick: () => renderCards(body, lang, 'fav') }, `★ ${t('fav.practice')}`)));
     return;
   }
   const tally = { again: 0, hazy: 0, got: 0 };
@@ -816,7 +962,7 @@ async function renderCards(body, lang, practice = false) {
         h('span', { class: 'flash-term', lang }, v.term), rd && h('span', { class: 'muted' }, rd),
         flipped ? [h('span', { class: 'flash-meaning' }, v.meaning), v.example && h('span', { class: 'muted' }, v.example)] : h('span', { class: 'muted small' }, t('cards.tap'))),
       errMsg && h('p', { class: 'error', role: 'alert' }, errMsg),
-      h('div', { class: 'row' }, h('button', { type: 'button', onclick: () => speak(v.term) }, `🔊 ${t('cards.listen')}`)),
+      h('div', { class: 'row' }, h('button', { type: 'button', onclick: () => speak(v.term) }, `🔊 ${t('cards.listen')}`), favButton(v)),
       flipped && h('div', { class: 'rate' },
         h('button', { onclick: rate('again', 2) }, t('cards.again')),
         h('button', { onclick: rate('hazy', 3) }, t('cards.hazy')),

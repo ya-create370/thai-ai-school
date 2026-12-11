@@ -51,7 +51,11 @@ export const CONFIG = {
     MAX_OUTPUT_TOKENS_LISTEN: 300,                  // 1回の読み上げ文字数の上限
     MAX_TRANSCRIPT_CHARS_FOR_END: 14000, // 授業終了時にAIへ渡す記録の上限（超過分は古い方を切る）
     CONTEXT_ITEMS: { vocabulary: 12, grammar: 4, letters: 4, mistakes: 6 },
-    MAX_OUTPUT_TOKENS_LEVELTEST: 4000,   // 進級テストの問題生成
+    MAX_OUTPUT_TOKENS_LEVELTEST: 4000,
+    MAX_OUTPUT_TOKENS_INTERPRET: 700,    // 通訳（音声1発話分）
+    MAX_OUTPUT_TOKENS_PHOTO: 1800,       // 写真の語の抽出
+    MAX_IMAGE_BASE64_CHARS: 2_500_000,   // 写真（長辺1280px・JPEGで約0.4MB）の上限
+    PHOTO_MAX_ITEMS: 8,   // 進級テストの問題生成
     END_AI_ATTEMPTS: 2,                  // JSON検証に失敗したときの再試行を含む最大回数
   },
 

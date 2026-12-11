@@ -1,0 +1,11 @@
+{
+  "type": "object",
+  "required": ["source_text", "translation", "reading", "uncertain"],
+  "additionalProperties": false,
+  "properties": {
+    "source_text": { "type": "string", "maxLength": 1000 },
+    "translation": { "type": "string", "maxLength": 1500 },
+    "reading": { "type": "string", "maxLength": 1500 },
+    "uncertain": { "type": "boolean" }
+  }
+}

@@ -1,4 +1,4 @@
-import { LANGUAGE_NAMES, LESSON_END_SCHEMA, LEVELS, LEVEL_TEST_SCHEMA, PROMPTS } from './generated/prompts.ts';
+import { INTERPRET_SCHEMA, LANGUAGE_NAMES, LESSON_END_SCHEMA, LEVELS, LEVEL_TEST_SCHEMA, PHOTO_SCHEMA, PROMPTS } from './generated/prompts.ts';
 import { CONFIG } from './config.ts';
 
 function fill(tpl: string, vars: Record<string, string>): string {
@@ -58,4 +58,17 @@ export function buildLevelTestPrompt(a: { native: string; target: string; level:
   });
 }
 
-export { LESSON_END_SCHEMA, LEVELS, LEVEL_TEST_SCHEMA };
+export function buildInterpretPrompt(a: { native: string; target: string; direction: 'listen' | 'speak' }): string {
+  const nn = LANGUAGE_NAMES[a.native] ?? a.native, tn = LANGUAGE_NAMES[a.target] ?? a.target;
+  const dir = a.direction === 'speak'
+    ? `話されているのは主に${nn}。${tn}に訳す。`
+    : `話されているのは主に${tn}。${nn}に訳す。`;
+  return fill(PROMPTS['interpret'], { DIRECTION_TEXT: dir, OUT_LANGUAGE_NAME: a.direction === 'speak' ? tn : nn, NATIVE_LANGUAGE_NAME: nn, TARGET_LANGUAGE_NAME: tn });
+}
+
+export function buildPhotoPrompt(a: { native: string; target: string }): string {
+  return fill(PROMPTS['photo'], { NATIVE_LANGUAGE_NAME: LANGUAGE_NAMES[a.native] ?? a.native, TARGET_LANGUAGE_NAME: LANGUAGE_NAMES[a.target] ?? a.target,
+    MAX_ITEMS: String(CONFIG.LIMITS.PHOTO_MAX_ITEMS) });
+}
+
+export { INTERPRET_SCHEMA, LESSON_END_SCHEMA, LEVELS, LEVEL_TEST_SCHEMA, PHOTO_SCHEMA };

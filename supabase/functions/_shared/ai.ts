@@ -95,6 +95,27 @@ export const callTranscribe: CallTranscribe = async ({ audioBase64, mime, prompt
   return { text, inputTokens: Number(u.promptTokenCount ?? 0), outputTokens: Number(u.candidatesTokenCount ?? 0) };
 };
 
+export interface MediaRequest { system: string; text: string; media: { mime: string; data: string }; maxOutputTokens: number; json?: boolean }
+export type CallMedia = (req: MediaRequest) => Promise<ModelResponse>;
+
+/** 音声・画像つきの呼び出し（通訳・写真で学ぶ）。メディアの中身はログに出さない。 */
+export const callMedia: CallMedia = async (req) => {
+  const body = {
+    systemInstruction: { parts: [{ text: req.system }] },
+    contents: [{ role: 'user', parts: [{ text: req.text }, { inlineData: { mimeType: req.media.mime, data: req.media.data } }] }],
+    generationConfig: {
+      maxOutputTokens: req.maxOutputTokens, temperature: 0.2,
+      ...(CONFIG.AI.thinkingBudget !== null ? { thinkingConfig: { thinkingBudget: CONFIG.AI.thinkingBudget } } : {}),
+      ...(req.json ? { responseMimeType: 'application/json' } : {}),
+    },
+  };
+  const res = await postGemini(CONFIG.AI.model, body);
+  const data = await res.json();
+  const text = (data?.candidates?.[0]?.content?.parts ?? []).map((p: { text?: string }) => p.text ?? '').join('').trim();
+  const u = data?.usageMetadata ?? {};
+  return { text, inputTokens: Number(u.promptTokenCount ?? 0), outputTokens: Number(u.candidatesTokenCount ?? 0) + Number(u.thoughtsTokenCount ?? 0) };
+};
+
 export type CreateLiveToken = (a: { system: string; expireSeconds: number; languageCode?: string; hearCodes?: string[] }) => Promise<{ token: string }>;
 
 /** ブラウザ用の一時トークンを発行する。モデル・声・先生の指示文はトークンに固定し、ブラウザ側では変えられない。 */
