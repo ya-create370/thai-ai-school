@@ -1,5 +1,5 @@
 // 学習レポートを1枚の図解（SVG）にする。文言は呼び出し側（i18n）から渡す。画像生成AIは使わない（追加費用なし）。
-export const W = 1080, H = 1440;
+export const W = 1080;   // 高さは内容に合わせて決める（切れない）
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const cut = (s, n) => { const a = [...String(s ?? '')]; return a.length > n ? `${a.slice(0, n - 1).join('')}…` : a.join(''); };
 const FONT = "'Hiragino Sans','Noto Sans JP','Sarabun','Thonburi','Noto Sans Thai',sans-serif";
@@ -29,12 +29,15 @@ export function infographicSvg(r, L, mascot) {
     parts.push(weak.map((v, i) => `<text x="60" y="${y + 70 + i * 44}" font-size="26" fill="#14534D"><tspan font-weight="700">${esc(cut(v.term, 14))}</tspan><tspan fill="#5b6b67" font-size="22">　${esc(cut(v.meaning, 18))}</tspan></text>`).join(''));
     y += 70 + weak.length * 44 + 20;
   }
+  let end = y;
   const kinds = Object.entries(r.categories).sort((a, b) => b[1] - a[1]).slice(0, 4);
   if (kinds.length) {
     const max = Math.max(1, ...kinds.map((k) => k[1]));
     parts.push(head(y + 20, L.kinds));
     parts.push(kinds.map(([k, n], i) => { const w = Math.round((n / max) * 520); return `<g transform="translate(60,${y + 50 + i * 50})"><text y="30" font-size="24" fill="#14534D">${esc(L.kindNames[k] || k)}</text><rect x="170" y="6" width="${w}" height="30" rx="15" fill="#B5892E"/><text x="${170 + w + 12}" y="30" font-size="24" fill="#5b6b67">${n}</text></g>`; }).join(''));
+    end = y + 50 + kinds.length * 50;
   }
+  const H = Math.max(1100, end + 110);
 
   return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" font-family="${FONT}">
 <rect width="${W}" height="${H}" fill="#f7f6f2"/>

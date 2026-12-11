@@ -155,3 +155,4 @@ main.lesson { padding-bottom: 150px; }
 @media (min-width: 900px) { .mascot { width: 140px; height: 140px; } .mascot.big { width: 180px; height: 180px; } }
 
 .infographic-img { width: 100%; max-width: 520px; display: block; margin: 8px auto 12px; border-radius: 12px; border: 1px solid var(--line); }
+@media print { .infographic { border: 0; padding: 0; margin: 0; } .infographic h2 { display: none; } .infographic-img { max-width: none; width: auto; max-height: 270mm; max-width: 100%; margin: 0 auto; border: 0; border-radius: 0; } main { padding: 0; } @page { size: A4; margin: 8mm; } }
