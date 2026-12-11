@@ -179,3 +179,6 @@ main.lesson { padding-bottom: 150px; }
 .level-ready { color: var(--brand); font-weight: 700; margin: 6px 0; }
 .question legend { font-weight: 700; padding: 0 4px; } .choice { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 6px 4px; }
 .choice input { width: 22px; height: 22px; flex: none; }
+
+.mascot.wide { width: auto; aspect-ratio: 5 / 4; }   /* 応援の絵は横長（640×512） */
+.mascot.wide .mascot-lv { left: 42%; }

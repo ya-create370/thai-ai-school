@@ -49,9 +49,10 @@ const hourNow = () => Number(new Intl.DateTimeFormat('en-GB', { timeZone: cfg.TI
 // レベルに合わせて衣装（段階ごとの絵があれば使う。なければ基本の絵）と、輝き・レベル表示を変える
 function mascotEl(mood, cls = '') {
   const tier = S.lv ? tierOf(S.lv) : 0;
-  const img = h('img', { src: tier ? mascotTierSrc(mood, tier) : mascotSrc(mood), alt: t('home.mascot_name'), width: 384, height: 384, decoding: 'async' });
-  img.addEventListener('error', () => { const base = mascotSrc(mood); if (!img.src.endsWith(base)) img.src = base; }, { once: true });
-  return h('div', { class: `mascot ${cls}`.trim(), 'data-tier': tier || false }, img, tier && cls !== 'small' && h('span', { class: 'mascot-lv' }, t('level.lv', { n: S.lv })));
+  const wide = mood === 'cheer';                       // 応援（旗）の絵だけ横長（640×512）。縦横比は崩さない
+  const img = h('img', { src: tier ? mascotTierSrc(mood, tier) : mascotSrc(mood), alt: t('home.mascot_name'), width: wide ? 640 : 512, height: 512, decoding: 'async' });
+  img.addEventListener('error', () => { const base = mascotSrc(mood); if (!img.src.endsWith(base)) { img.src = base; img.removeAttribute('width'); } }, { once: true });
+  return h('div', { class: `mascot ${wide ? 'wide ' : ''}${cls}`.trim(), 'data-tier': tier || false }, img, tier && cls !== 'small' && h('span', { class: 'mascot-lv' }, t('level.lv', { n: S.lv })));
 }
 const spinner = () => h('p', { class: 'muted center', role: 'status' }, t('common.loading'));
 
@@ -851,7 +852,7 @@ async function renderReport(body, lang) {
   const kindNames = Object.fromEntries(['prosody', 'vocabulary', 'grammar', 'context'].map((k) => [k, t(`category.${k}`)]));
   const svg = infographicSvg(r, { app: t('app.name'), title: t('report.title'), period: t(`report.period.${days}`), date: fmt(new Date().toISOString()), cheer: t('report.info_cheer'), level: levels ? levelLine(levelFor(levels, lvStored, masteryScore(vocab.data || []))) : '',
     lessons: t('report.lessons'), newWords: t('report.new_words'), mastered: t('report.mastered'), due: t('report.due'), newList: t('report.new_words_list'),
-    weak: t('report.weak'), kinds: t('report.mistake_kinds'), none: t('common.none'), kindNames }, await asDataUri(mascotSrc('cheer')));
+    weak: t('report.weak'), kinds: t('report.mistake_kinds'), none: t('common.none'), kindNames }, await asDataUri(S.lv ? mascotTierSrc('cheer', tierOf(S.lv)) : mascotSrc('cheer')));
   const svgUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
   const saveMsg = h('p', { class: 'muted', role: 'status' });
   const savePng = async () => {                       // SVG → PNG にして、共有シート（iPhone）またはダウンロード（PC）へ
