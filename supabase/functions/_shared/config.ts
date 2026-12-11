@@ -51,8 +51,12 @@ export const CONFIG = {
     MAX_OUTPUT_TOKENS_LISTEN: 300,                  // 1回の読み上げ文字数の上限
     MAX_TRANSCRIPT_CHARS_FOR_END: 14000, // 授業終了時にAIへ渡す記録の上限（超過分は古い方を切る）
     CONTEXT_ITEMS: { vocabulary: 12, grammar: 4, letters: 4, mistakes: 6 },
+    MAX_OUTPUT_TOKENS_LEVELTEST: 4000,   // 進級テストの問題生成
     END_AI_ATTEMPTS: 2,                  // JSON検証に失敗したときの再試行を含む最大回数
   },
+
+  // 進級テスト
+  LEVEL_TEST: { PASS_RATIO: 0.8, VOCAB_SAMPLE: 40 },
 
   // 異常検知: 短時間に呼び出しが集中したら一時停止
   RATE_LIMIT: { MAX_CALLS: 30, WINDOW_SECONDS: 60 }, // 会話（返事＋読み上げ）で1往復2回を想定,

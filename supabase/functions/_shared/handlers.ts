@@ -4,7 +4,7 @@ import { budgetStatus, estimateCostJpy, estimateLiveCostJpy, estimateTtsCostJpy,
 import { CONFIG } from './config.ts';
 import { buildApplyPayload, buildUnsummarizedPayload, plausibleAttempts, type ExistingMaps } from './lessonEnd.ts';
 import { parseJsonLoose, validate } from './jsonschema.ts';
-import { buildLessonEndPrompt, buildLivePrompt, buildSystemPrompt, buildTranscribePrompt, LESSON_END_SCHEMA, startInstruction } from './prompt.ts';
+import { buildLessonEndPrompt, buildLevelTestPrompt, buildLivePrompt, buildSystemPrompt, buildTranscribePrompt, LESSON_END_SCHEMA, LEVELS, LEVEL_TEST_SCHEMA, startInstruction } from './prompt.ts';
 import { todayIn } from './srs.ts';
 
 // deno-lint-ignore no-explicit-any
@@ -19,6 +19,11 @@ export interface StartContext {
 export interface LessonRow {
   id: string; language: string; status: string; turn_count: number; context: AnyRec;
   transcript: { role: 'user' | 'model'; text: string; at: string }[]; ai_result: AnyRec | null;
+}
+export interface LevelQuestion { question: string; choices: string[]; answer_index: number; explanation: string }
+export interface LevelTestRow {
+  id: string; language: string; level: number; status: 'open' | 'done'; questions: LevelQuestion[];
+  answers: number[] | null; correct: number; total: number; passed: boolean | null; created_at: string;
 }
 export interface Usage { inputTokens: number; outputTokens: number; costJpy: number }
 
@@ -35,6 +40,14 @@ export interface Repo {
   getExisting(language: string, keys: { terms: string[]; patterns: string[]; symbols: string[] }): Promise<ExistingMaps>;
   saveAiResult(id: string, aiResult: AnyRec): Promise<void>;
   applyResult(id: string, payload: AnyRec): Promise<AnyRec>;
+  // 進級テスト（レベルは learning_state.level、記録は tests テーブル）
+  getLevel(language: string): Promise<number>;
+  setLevel(language: string, level: number): Promise<void>;
+  vocabMastery(language: string): Promise<{ term: string; reading: string; meaning: string; mastery: number }[]>;
+  findLevelTests(language: string, level: number): Promise<LevelTestRow[]>;
+  createLevelTest(a: { language: string; level: number; questions: LevelQuestion[] }): Promise<LevelTestRow>;
+  getLevelTest(id: string): Promise<LevelTestRow | null>;
+  finishLevelTest(id: string, a: { answers: number[]; correct: number; total: number; passed: boolean }): Promise<void>;
 }
 
 export interface Deps { repo: Repo; callModel: CallModel; callTts: CallTts; callTranscribe: CallTranscribe; createLiveToken: CreateLiveToken; now: () => Date; modelName: string }
@@ -310,4 +323,85 @@ export async function lessonLiveLog(d: Deps, body: AnyRec): Promise<Reply> {
   const used = await d.repo.usageSince(monthStartIso(todayIn(CONFIG.TIMEZONE, d.now())));
   const budget = budgetStatus(used, profile.monthly_budget_jpy ?? CONFIG.MONTHLY_BUDGET_JPY);
   return reply(200, { turn_count: turnCount, turn_limit: CONFIG.LIMITS.MAX_TURNS_PER_LESSON, budget });
+}
+
+
+// ---------- 進級テスト ----------
+/** 習得語数（目安）。web/levels.js の masteryScore と同じ式（習得度4以上で1語、途中は按分）。 */
+export const masteryScore = (v: { mastery: number }[]) => v.reduce((a, x) => a + Math.min(Math.max(x.mastery || 0, 0), 4) / 4, 0);
+
+const publicQuestions = (qs: LevelQuestion[]) => qs.map((q) => ({ question: q.question, choices: q.choices }));
+
+/** 選択肢の並びをコードで混ぜる（AIは正解を同じ位置に置きがちなため）。正解の位置は付け替える。 */
+export function shuffleQuestion(q: LevelQuestion, rnd: () => number = Math.random): LevelQuestion {
+  const idx = q.choices.map((_, i) => i);
+  for (let i = idx.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [idx[i], idx[j]] = [idx[j], idx[i]]; }
+  return { ...q, choices: idx.map((i) => q.choices[i]), answer_index: idx.indexOf(q.answer_index) };
+}
+
+function checkQuestions(parsed: unknown): LevelQuestion[] | null {
+  if (validate(LEVEL_TEST_SCHEMA, parsed).length) return null;
+  const qs = (parsed as { questions: LevelQuestion[] }).questions;
+  for (const q of qs) if (new Set(q.choices.map((c) => c.trim())).size !== q.choices.length) return null;   // 同じ選択肢が重なる問題は不可
+  return qs;
+}
+
+export async function levelTestStart(d: Deps, rnd: () => number = Math.random): Promise<Reply> {
+  const profile = await d.repo.getProfile();
+  const lang = profile.target_language;
+  const levels = LEVELS[lang];
+  if (!levels) return reply(400, { error: 'levels_unavailable' });
+  const level = await d.repo.getLevel(lang);
+  if (level >= levels.length) return reply(409, { error: 'max_level' });
+  const def = levels[level - 1];
+  const vocab = await d.repo.vocabMastery(lang);
+  const score = masteryScore(vocab);
+  if (score < def.vocab) return reply(409, { error: 'not_ready', score: Math.floor(score), need: def.vocab });
+
+  const tests = await d.repo.findLevelTests(lang, level);
+  const open = tests.find((t) => t.status === 'open');
+  if (open) return reply(200, { test_id: open.id, level, name: def.name, total: open.questions.length, questions: publicQuestions(open.questions), resumed: true });
+  const today = todayIn(CONFIG.TIMEZONE, d.now());
+  if (tests.some((t) => t.status === 'done' && t.passed === false && todayIn(CONFIG.TIMEZONE, new Date(t.created_at)) === today)) {
+    return reply(409, { error: 'retry_tomorrow' });
+  }
+
+  const { block, budget: gateBudget } = await gate(d, profile);
+  if (block) return block;
+  const sample = vocab.filter((v) => v.mastery >= 2).sort((a, b) => b.mastery - a.mastery).slice(0, CONFIG.LEVEL_TEST.VOCAB_SAMPLE)
+    .map((v) => `- ${v.term}（${v.reading || '-'}）= ${v.meaning}`).join('\n');
+  const prompt = buildLevelTestPrompt({ native: profile.native_language, target: lang, level, levelName: def.name, canDo: def.can, vocab: sample });
+
+  let questions: LevelQuestion[] | null = null, used = gateBudget.used_jpy, budget = gateBudget;
+  for (let attempt = 0; attempt < CONFIG.LIMITS.END_AI_ATTEMPTS && !questions; attempt++) {
+    let out;
+    try {
+      out = await callAndLog(d, 'level-test', null, { system: prompt, messages: [{ role: 'user', text: '進級テストの問題をJSONで出力してください。' }],
+        maxOutputTokens: CONFIG.LIMITS.MAX_OUTPUT_TOKENS_LEVELTEST }, profile, used);
+    } catch (e) { return aiFail(e); }
+    used += out.usage.costJpy; budget = out.budget;
+    questions = checkQuestions(parseJsonLoose(out.text));
+  }
+  if (!questions) return reply(502, { error: 'invalid_ai_output' });
+  questions = questions.map((q) => shuffleQuestion(q, rnd));
+  const row = await d.repo.createLevelTest({ language: lang, level, questions });
+  return reply(200, { test_id: row.id, level, name: def.name, total: questions.length, questions: publicQuestions(questions), budget });
+}
+
+export async function levelTestSubmit(d: Deps, body: AnyRec): Promise<Reply> {
+  const test = typeof body?.test_id === 'string' ? await d.repo.getLevelTest(body.test_id) : null;
+  if (!test) return reply(404, { error: 'test_not_found' });
+  if (test.status !== 'open') return reply(409, { error: 'already_submitted' });
+  const n = test.questions.length;
+  const answers = body?.answers;
+  if (!Array.isArray(answers) || answers.length !== n || !answers.every((a) => Number.isInteger(a) && a >= 0 && a <= 3)) return reply(400, { error: 'bad_request' });
+
+  const correct = test.questions.filter((q, i) => answers[i] === q.answer_index).length;
+  const passed = correct / n >= CONFIG.LEVEL_TEST.PASS_RATIO;
+  await d.repo.finishLevelTest(test.id, { answers, correct, total: n, passed });
+  let newLevel = await d.repo.getLevel(test.language);
+  if (passed && newLevel === test.level && test.level < (LEVELS[test.language]?.length ?? 0)) { newLevel = test.level + 1; await d.repo.setLevel(test.language, newLevel); }
+  return reply(200, { passed, correct, total: n, pass_ratio: CONFIG.LEVEL_TEST.PASS_RATIO, level: test.level, new_level: newLevel,
+    results: test.questions.map((q, i) => ({ question: q.question, choices: q.choices, your_index: answers[i], answer_index: q.answer_index,
+      correct: answers[i] === q.answer_index, explanation: q.explanation })) });
 }

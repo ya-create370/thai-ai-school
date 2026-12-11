@@ -1,6 +1,6 @@
 // Supabase（ユーザーのJWTで動くクライアント）経由のDBアクセス。RLSがそのまま効く。
 import type { ExistingItem, ExistingMaps } from './lessonEnd.ts';
-import type { LessonRow, Profile, Repo, StartContext, Usage } from './handlers.ts';
+import type { LessonRow, LevelTestRow, Profile, Repo, StartContext, Usage } from './handlers.ts';
 import { CONFIG } from './config.ts';
 
 // deno-lint-ignore no-explicit-any
@@ -15,6 +15,10 @@ const toExisting = (r: Record<string, unknown>): ExistingItem => ({
   mastery: Number(r.mastery), ease: Number(r.ease), intervalDays: Number(r.interval_days),
   repetitions: Number(r.repetitions), nextReviewDate: (r.next_review_date as string | null) ?? null,
 });
+
+// deno-lint-ignore no-explicit-any
+const toTest = (r: any): LevelTestRow => ({ id: r.id, language: r.language, level: Number(r.detail?.level), status: r.detail?.status === 'done' ? 'done' : 'open',
+  questions: r.detail?.questions ?? [], answers: r.detail?.answers ?? null, correct: Number(r.correct), total: Number(r.total), passed: r.detail?.passed ?? null, created_at: r.created_at });
 
 export function createRepo(sb: Sb, userId: string): Repo {
   return {
@@ -98,6 +102,34 @@ export function createRepo(sb: Sb, userId: string): Repo {
     },
     async applyResult(id, payload) {
       return must(await sb.rpc('apply_lesson_result', { p_lesson_id: id, p: payload }), 'apply_lesson_result');
+    },
+    async getLevel(language) {
+      const r = must(await sb.from('learning_state').select('level').eq('language', language).maybeSingle(), 'get level');
+      return Number(r?.level ?? 1);
+    },
+    async setLevel(language, level) {
+      must(await sb.from('learning_state').upsert({ user_id: userId, language, level }, { onConflict: 'user_id,language' }), 'set level');
+    },
+    async vocabMastery(language) {
+      return must(await sb.from('vocabulary').select('term,reading,meaning,mastery').eq('language', language).limit(5000), 'vocab mastery');
+    },
+    async findLevelTests(language, level) {
+      const rows = must(await sb.from('tests').select('id,language,total,correct,detail,created_at').eq('language', language).eq('kind', 'level_up')
+        .order('created_at', { ascending: false }).limit(20), 'find level tests');
+      return rows.map(toTest).filter((t: LevelTestRow) => t.level === level);
+    },
+    async createLevelTest({ language, level, questions }) {
+      const row = must(await sb.from('tests').insert({ user_id: userId, language, kind: 'level_up', total: questions.length, correct: 0,
+        detail: { level, status: 'open', questions, answers: null, passed: null } }).select('id,language,total,correct,detail,created_at').single(), 'create level test');
+      return toTest(row);
+    },
+    async getLevelTest(id) {
+      const row = must(await sb.from('tests').select('id,language,total,correct,detail,created_at').eq('id', id).eq('kind', 'level_up').maybeSingle(), 'get level test');
+      return row ? toTest(row) : null;
+    },
+    async finishLevelTest(id, a) {
+      const cur = must(await sb.from('tests').select('detail').eq('id', id).single(), 'read level test');
+      must(await sb.from('tests').update({ total: a.total, correct: a.correct, detail: { ...cur.detail, status: 'done', answers: a.answers, passed: a.passed } }).eq('id', id), 'finish level test');
     },
   };
 }

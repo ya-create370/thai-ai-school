@@ -175,3 +175,7 @@ main.lesson { padding-bottom: 150px; }
 .mascot[data-tier="7"] img { filter: drop-shadow(0 0 22px rgba(255,226,140,1)) drop-shadow(0 0 6px #fff3c4); animation: shine 3s ease-in-out infinite; }
 @keyframes shine { 50% { filter: drop-shadow(0 0 30px rgba(255,226,140,1)) drop-shadow(0 0 10px #fff3c4); } }
 @media (prefers-reduced-motion: reduce) { .mascot[data-tier="7"] img { animation: none; } }
+
+.level-ready { color: var(--brand); font-weight: 700; margin: 6px 0; }
+.question legend { font-weight: 700; padding: 0 4px; } .choice { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 6px 4px; }
+.choice input { width: 22px; height: 22px; flex: none; }

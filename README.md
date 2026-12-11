@@ -116,3 +116,17 @@ npx supabase functions deploy lesson-live-log --remote
 - `lesson-live-token`：予算・異常検知を確認し、先生の指示文を固定した一時トークンを発行（有効10分）
 - `lesson-live-log`：会話内容と利用量を保存（ターンごと。失敗時は画面に表示し、次のターンで再送）
 - 授業画面の「音声会話を始める」を押すと、そのまま話しかけられます。スピーカーの音の回り込みを避けるため、先生が話している間はマイクを送りません（イヤホンなら「割り込み可」をオン）
+
+## 進級テスト（レベル）の準備
+レベルは全21段階（定義は `web/levels/th.json`）。習得語数が各レベルの目安に届くと、ホームに「進級テストを受ける」が出ます（4択10問、8問以上の正解で合格）。
+**データベースの変更（列の追加）と関数のデプロイが必要です。**
+
+```bash
+npx supabase db push --remote
+npx supabase functions deploy level-test-start --remote
+npx supabase functions deploy level-test-submit --remote
+```
+
+- `level-test-start`：条件（習得語数）と予算を確認し、AIが問題を作成。答えは画面に返さず、選択肢の並びはコードが混ぜる
+- `level-test-submit`：コードが採点し、合格ならレベルを1つ上げる。不合格の日は、翌日まで再挑戦できない
+- テストのAI利用料は、他の機能と同じ月額上限（予算ガード）に合算される

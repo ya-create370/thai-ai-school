@@ -1,4 +1,4 @@
-import { LANGUAGE_NAMES, LESSON_END_SCHEMA, PROMPTS } from './generated/prompts.ts';
+import { LANGUAGE_NAMES, LESSON_END_SCHEMA, LEVELS, LEVEL_TEST_SCHEMA, PROMPTS } from './generated/prompts.ts';
 import { CONFIG } from './config.ts';
 
 function fill(tpl: string, vars: Record<string, string>): string {
@@ -49,4 +49,13 @@ export function buildTranscribePrompt(a: { native: string; target: string }): st
   }).trim();
 }
 
-export { LESSON_END_SCHEMA };
+export function buildLevelTestPrompt(a: { native: string; target: string; level: number; levelName: string; canDo: string; vocab: string }): string {
+  return fill(PROMPTS['level-test'], {
+    NATIVE_LANGUAGE_NAME: LANGUAGE_NAMES[a.native] ?? a.native,
+    TARGET_LANGUAGE_NAME: LANGUAGE_NAMES[a.target] ?? a.target,
+    LEVEL: String(a.level), LEVEL_NAME: a.levelName, CAN_DO: a.canDo,
+    SCHEMA: JSON.stringify(LEVEL_TEST_SCHEMA), VOCAB: a.vocab || '（まだ記録がありません。このレベルの目標から基本的な語を出題する）',
+  });
+}
+
+export { LESSON_END_SCHEMA, LEVELS, LEVEL_TEST_SCHEMA };

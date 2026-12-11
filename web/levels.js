@@ -6,11 +6,12 @@ export function masteryScore(vocab) {
   return vocab.reduce((a, v) => a + Math.min(Math.max(v.mastery || 0, 0), 4) / 4, 0);
 }
 
-/** levels: [{lv, vocab, ...}]（昇順）。score: 習得語数。
- *  level=いまのレベル（修了の目安にまだ届いていない最初のレベル）、progress=そのレベル内の進み具合(0〜1)、toNext=修了まであと何語 */
-export function levelState(levels, score) {
-  const i = levels.findIndex((l) => score < l.vocab);
-  if (i === -1) return { level: levels[levels.length - 1], next: null, progress: 1, toNext: 0, done: true };
-  const base = i === 0 ? 0 : levels[i - 1].vocab;
-  return { level: levels[i], next: levels[i + 1] || null, progress: Math.min(1, Math.max(0, (score - base) / (levels[i].vocab - base))), toNext: Math.ceil(levels[i].vocab - score), done: false };
+/** levels: [{lv, vocab, ...}]（昇順）。storedLv: 保存されている現在のレベル（進級テストに合格すると上がる）。score: 習得語数。
+ *  level=いまのレベル、progress=そのレベル内の進み具合(0〜1)、toNext=修了の目安まであと何語、
+ *  ready=目安に届いて進級テストを受けられる、max=最高レベル */
+export function levelFor(levels, storedLv, score) {
+  const i = Math.min(Math.max(Number(storedLv) || 1, 1), levels.length) - 1;
+  const cur = levels[i], base = i === 0 ? 0 : levels[i - 1].vocab, max = i === levels.length - 1;
+  return { level: cur, next: levels[i + 1] || null, max, ready: !max && score >= cur.vocab,
+    progress: Math.min(1, Math.max(0, (score - base) / (cur.vocab - base))), toNext: Math.max(0, Math.ceil(cur.vocab - score)) };
 }

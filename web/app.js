@@ -6,7 +6,7 @@ import { milestone, pickIndex, streakDays, timeOfDay } from './cheer.js';
 import { mascotSrc, mascotTierSrc, tierOf } from './mascot.js';
 import { review as srsReview } from './srs.js';
 import { buildReport } from './report.js';
-import { levelState, masteryScore } from './levels.js';
+import { levelFor, masteryScore } from './levels.js';
 import { W as IG_W, infographicSvg } from './infographic.js';
 import { canRecord, closeMic, openMic, recordUtterance } from './recorder.js';
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
@@ -132,13 +132,18 @@ async function loadLevels(lang) {             // 学習言語ごとのレベル�
   return S.levels[lang];
 }
 function levelLine(st) { return t('level.line', { n: st.level.lv, name: st.level.name }); }
-function levelCard(levels, score, { link = true } = {}) {
-  const st = levelState(levels, score);
+async function storedLevel(lang) {
+  const { data } = await sb.from('learning_state').select('level').eq('language', lang).maybeSingle();
+  return data?.level ?? 1;
+}
+function levelCard(levels, score, storedLv, { link = true } = {}) {
+  const st = levelFor(levels, storedLv, score);
   return h('section', { class: 'card level-card' },
     h('div', { class: 'row between' }, h('h2', {}, t('level.title')), h('span', { class: 'chip' }, st.level.stage)),
     h('p', { class: 'level-name' }, h('b', {}, t('level.lv', { n: st.level.lv })), ` ${st.level.name}`),
     h('div', { class: 'meter' }, h('i', { class: 'ok', style: `width:${Math.round(st.progress * 100)}%` })),
-    h('p', { class: 'muted' }, st.done ? t('level.max') : t('level.to_next', { k: st.toNext, n: st.level.lv + 1 })),
+    h('p', { class: st.ready ? 'level-ready' : 'muted' }, st.max ? t('level.max') : st.ready ? t('level.ready', { n: st.level.lv + 1 }) : t('level.to_next', { k: st.toNext, n: st.level.lv + 1 })),
+    st.ready && h('button', { class: 'primary', onclick: () => renderLevelTest() }, t('level.take_test')),
     h('h3', {}, t('level.goal')), h('p', {}, st.level.can),
     st.level.note && h('p', { class: 'muted small' }, `${t('level.guide')}: ${st.level.note}`),
     h('p', { class: 'muted small' }, t('level.score', { n: Math.floor(score) })),
@@ -164,7 +169,8 @@ async function renderHome() {
     sb.from('vocabulary').select('mastery').eq('language', lang).limit(5000),
     loadLevels(lang),
   ]);
-  if (levels) S.lv = levelState(levels, masteryScore(vmast.data || [])).level.lv;
+  const lvStored = ls.data?.level ?? 1;
+  if (levels) S.lv = levelFor(levels, lvStored, masteryScore(vmast.data || [])).level.lv;
   const limit = p.monthly_budget_jpy ?? cfg.MONTHLY_BUDGET_JPY_DEFAULT;
   const usedJpy = Number(used.data ?? 0);
   const ratio = limit > 0 ? usedJpy / limit : 1;
@@ -214,7 +220,7 @@ async function renderHome() {
           h('p', { class: 'pre' }, ls.data?.next_plan || t('home.no_plan'))),
         recentCard),
       h('div', { class: 'home-side' },
-        levels && levelCard(levels, masteryScore(vmast.data || [])),
+        levels && levelCard(levels, masteryScore(vmast.data || []), lvStored),
         h('div', { class: 'stats' },
           stat(ls.data?.lesson_count, t('home.stat.lessons')),
           stat((due1.count ?? 0) + (due2.count ?? 0) + (due3.count ?? 0), t('home.stat.due')),
@@ -722,14 +728,50 @@ async function renderKarte() {
   }
 }
 
+/* ---------- 進級テスト ---------- */
+async function renderLevelTest() {
+  mount(...shell('home', h('p', { class: 'center', role: 'status' }, t('leveltest.preparing'))));
+  const r = await callFn('level-test-start', {});
+  if (!r.ok) { await renderHome(); showNotice(r.body?.error === 'budget_exceeded' ? t('budget.exceeded') : errText(r.body)); return; }
+  const { test_id: testId, questions, level, name } = r.body;
+  const picked = new Array(questions.length).fill(null);
+  const msg = h('p', { class: 'error', role: 'alert' });
+  const submit = h('button', { class: 'primary', disabled: true }, t('leveltest.submit'));
+  const refresh = () => { submit.disabled = picked.some((x) => x === null); };
+  const qEls = questions.map((q, qi) => h('fieldset', { class: 'card question' }, h('legend', {}, `${qi + 1}. ${q.question}`),
+    q.choices.map((c, ci) => h('label', { class: 'choice' }, h('input', { type: 'radio', name: `q${qi}`, onchange: () => { picked[qi] = ci; refresh(); } }), h('span', {}, c)))));
+  submit.addEventListener('click', async () => {
+    submit.disabled = true; msg.textContent = '';
+    const res = await callFn('level-test-submit', { test_id: testId, answers: picked });
+    if (!res.ok) { msg.textContent = errText(res.body); submit.disabled = false; return; }   // 失敗は隠さず、同じ画面で再試行できる
+    renderLevelResult(res.body, name);
+  });
+  mount(...shell('home', h('section', { class: 'card' }, h('h2', {}, t('leveltest.title', { n: level, name })), h('p', { class: 'muted' }, t('leveltest.rule', { pct: 80 }))),
+    qEls, msg, submit, h('button', { class: 'ghost', onclick: () => renderHome() }, t('leveltest.later'))));
+}
+function renderLevelResult(b, name) {
+  if (b.passed) S.lv = b.new_level;
+  const wrong = b.results.filter((x) => !x.correct);
+  mount(...shell('home',
+    h('section', { class: 'hero cheer-card' }, mascotEl(b.passed ? 'cheer' : 'happy', 'big'),
+      h('h2', {}, b.passed ? t('leveltest.passed', { n: b.new_level }) : t('leveltest.failed')),
+      h('p', { class: 'hero-lead' }, t('leveltest.score', { c: b.correct, t: b.total })),
+      h('p', { class: 'hero-sub' }, b.passed ? t('leveltest.passed_sub') : t('leveltest.failed_sub'))),
+    wrong.length > 0 && h('section', { class: 'card' }, h('h3', {}, t('leveltest.review')),
+      wrong.map((x) => h('div', { class: 'item' }, h('b', {}, x.question),
+        h('div', { class: 'muted' }, `${t('karte.mistake.your')}: ${x.choices[x.your_index]}`),
+        h('div', {}, `${t('karte.mistake.correct')}: ${x.choices[x.answer_index]}`), h('div', { class: 'muted' }, x.explanation)))),
+    h('button', { class: 'primary', onclick: () => renderHome() }, t('lesson.result.home'))));
+}
+
 /* ---------- レベル一覧 ---------- */
 async function renderLevels(body, lang) {
-  const [levels, vm] = await Promise.all([loadLevels(lang), sb.from('vocabulary').select('mastery').eq('language', lang).limit(5000)]);
+  const [levels, vm, lvStored] = await Promise.all([loadLevels(lang), sb.from('vocabulary').select('mastery').eq('language', lang).limit(5000), storedLevel(lang)]);
   if (!levels) { body.append(h('p', { class: 'muted' }, t('common.none'))); return; }
-  const score = masteryScore(vm.data || []); const st = levelState(levels, score); S.lv = st.level.lv;
-  body.append(levelCard(levels, score, { link: false }), h('p', { class: 'muted small' }, t('level.explain')),
-    levels.map((l) => h('div', { class: `item level-row${l.lv === st.level.lv ? ' current' : ''}${l.lv < st.level.lv || st.done ? ' passed' : ''}` },
-      h('div', { class: 'row between' }, h('b', {}, `${t('level.lv', { n: l.lv })}　${l.name}`), h('span', { class: 'chip' }, l.lv === st.level.lv && !st.done ? t('level.here') : l.stage)),
+  const score = masteryScore(vm.data || []); const st = levelFor(levels, lvStored, score); S.lv = st.level.lv;
+  body.append(levelCard(levels, score, lvStored, { link: false }), h('p', { class: 'muted small' }, t('level.explain')),
+    levels.map((l) => h('div', { class: `item level-row${l.lv === st.level.lv ? ' current' : ''}${l.lv < st.level.lv ? ' passed' : ''}` },
+      h('div', { class: 'row between' }, h('b', {}, `${t('level.lv', { n: l.lv })}　${l.name}`), h('span', { class: 'chip' }, l.lv === st.level.lv ? t('level.here') : l.stage)),
       h('div', {}, l.can), h('div', { class: 'muted small' }, [t('level.vocab', { n: l.vocab }), l.note].filter(Boolean).join(t('report.sep'))))));
 }
 
@@ -791,13 +833,14 @@ function printReport(kind) {                       // ig=図解を1ページ、f
 async function renderReport(body, lang) {
   const days = S.reportDays ?? 7;
   const sinceIso = days ? new Date(Date.now() - days * 86400000).toISOString() : null;
-  const [lsn, vocab, gram, mis, st, levels] = await Promise.all([
+  const [lsn, vocab, gram, mis, st, levels, lvStored] = await Promise.all([
     sb.from('lessons').select('started_at,turn_count,summary').eq('language', lang).order('started_at', { ascending: false }).limit(300),
     sb.from('vocabulary').select('term,reading,readings,meaning,created_at,mastery,correct_count,wrong_count,next_review_date').eq('language', lang).limit(2000),
     sb.from('grammar').select('created_at').eq('language', lang).limit(1000),
     sb.from('mistakes').select('created_at,category').eq('language', lang).limit(1000),
     sb.from('learning_state').select('next_plan').eq('language', lang).maybeSingle(),
     loadLevels(lang),
+    storedLevel(lang),
   ]);
   const r = buildReport({ lessons: lsn.data || [], vocab: vocab.data || [], grammar: gram.data || [], mistakes: mis.data || [], sinceIso, today: todayStr() });
   const fmt = (iso) => new Date(iso).toLocaleDateString(undefined, { month: 'numeric', day: 'numeric' });
@@ -806,7 +849,7 @@ async function renderReport(body, lang) {
   const num = (n, label) => h('div', { class: 'stat' }, h('b', {}, n), h('span', {}, label));
   const asDataUri = (src) => fetch(src).then((x) => x.blob()).then((b) => new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => res(null); fr.readAsDataURL(b); })).catch(() => null);
   const kindNames = Object.fromEntries(['prosody', 'vocabulary', 'grammar', 'context'].map((k) => [k, t(`category.${k}`)]));
-  const svg = infographicSvg(r, { app: t('app.name'), title: t('report.title'), period: t(`report.period.${days}`), date: fmt(new Date().toISOString()), cheer: t('report.info_cheer'), level: levels ? levelLine(levelState(levels, masteryScore(vocab.data || []))) : '',
+  const svg = infographicSvg(r, { app: t('app.name'), title: t('report.title'), period: t(`report.period.${days}`), date: fmt(new Date().toISOString()), cheer: t('report.info_cheer'), level: levels ? levelLine(levelFor(levels, lvStored, masteryScore(vocab.data || []))) : '',
     lessons: t('report.lessons'), newWords: t('report.new_words'), mastered: t('report.mastered'), due: t('report.due'), newList: t('report.new_words_list'),
     weak: t('report.weak'), kinds: t('report.mistake_kinds'), none: t('common.none'), kindNames }, await asDataUri(mascotSrc('cheer')));
   const svgUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
@@ -827,7 +870,7 @@ async function renderReport(body, lang) {
     h('button', { class: 'primary no-print', onclick: savePng }, t('report.save_image')), saveMsg),
     h('section', { class: 'card report' },
     h('div', { class: 'row between' }, h('div', { class: 'row' }, mascotEl('cheer', 'small'), h('h2', {}, t('report.title'))), h('span', { class: 'chip' }, t(`report.period.${days}`))),
-    levels && h('p', { class: 'level-name' }, `${levelLine(levelState(levels, masteryScore(vocab.data || [])))}`),
+    levels && h('p', { class: 'level-name' }, `${levelLine(levelFor(levels, lvStored, masteryScore(vocab.data || [])))}`),
     h('div', { class: 'stats' }, num(r.lessonCount, t('report.lessons')), num(r.newWords.length, t('report.new_words')), num(r.mastered, t('report.mastered')), num(r.due, t('report.due'))),
     r.accuracy != null && h('p', { class: 'muted' }, t('report.line', { acc: Math.round(r.accuracy * 100), words: r.totalWords, turns: r.turns })),
     h('h3', {}, t('report.new_words_list')),
