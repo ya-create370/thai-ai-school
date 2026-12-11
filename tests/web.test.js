@@ -19,6 +19,7 @@ test('app.js は構文エラーなし', () => {
   execFileSync(process.execPath, ['--check', fileURLToPath(new URL('../web/charts.js', import.meta.url))]);
   execFileSync(process.execPath, ['--check', fileURLToPath(new URL('../web/cheer.js', import.meta.url))]);
   execFileSync(process.execPath, ['--check', fileURLToPath(new URL('../web/srs.js', import.meta.url))]);
+  execFileSync(process.execPath, ['--check', fileURLToPath(new URL('../web/infographic.js', import.meta.url))]);
   execFileSync(process.execPath, ['--check', fileURLToPath(new URL('../web/report.js', import.meta.url))]);
   execFileSync(process.execPath, ['--check', fileURLToPath(new URL('../web/mascot.js', import.meta.url))]);
 });

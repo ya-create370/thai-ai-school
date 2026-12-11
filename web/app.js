@@ -6,6 +6,7 @@ import { milestone, pickIndex, streakDays, timeOfDay } from './cheer.js';
 import { mascotSrc } from './mascot.js';
 import { review as srsReview } from './srs.js';
 import { buildReport } from './report.js';
+import { H as IG_H, W as IG_W, infographicSvg } from './infographic.js';
 import { canRecord, closeMic, openMic, recordUtterance } from './recorder.js';
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
 
@@ -754,7 +755,28 @@ async function renderReport(body, lang) {
   const pick = h('div', { class: 'subtabs no-print', role: 'tablist' }, [7, 30, 0].map((d) =>
     h('button', { role: 'tab', 'aria-selected': d === days, class: d === days ? 'active' : '', onclick: () => { S.reportDays = d; renderKarte(); } }, t(`report.period.${d}`))));
   const num = (n, label) => h('div', { class: 'stat' }, h('b', {}, n), h('span', {}, label));
-  body.append(pick, h('section', { class: 'card report' },
+  const asDataUri = (src) => fetch(src).then((x) => x.blob()).then((b) => new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => res(null); fr.readAsDataURL(b); })).catch(() => null);
+  const kindNames = Object.fromEntries(['prosody', 'vocabulary', 'grammar', 'context'].map((k) => [k, t(`category.${k}`)]));
+  const svg = infographicSvg(r, { app: t('app.name'), title: t('report.title'), period: t(`report.period.${days}`), date: fmt(new Date().toISOString()), cheer: t('report.info_cheer'),
+    lessons: t('report.lessons'), newWords: t('report.new_words'), mastered: t('report.mastered'), due: t('report.due'), newList: t('report.new_words_list'),
+    weak: t('report.weak'), kinds: t('report.mistake_kinds'), none: t('common.none'), kindNames }, await asDataUri(mascotSrc('cheer')));
+  const svgUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  const saveMsg = h('p', { class: 'muted', role: 'status' });
+  const savePng = async () => {                       // SVG → PNG にして、共有シート（iPhone）またはダウンロード（PC）へ
+    saveMsg.textContent = '';
+    try {
+      const img = new Image(); img.src = svgUrl; await img.decode();
+      const cv = document.createElement('canvas'); cv.width = IG_W; cv.height = IG_H; cv.getContext('2d').drawImage(img, 0, 0, IG_W, IG_H);
+      const blob = await new Promise((res, rej) => cv.toBlob((b) => (b ? res(b) : rej(new Error('blob'))), 'image/png'));
+      const file = new File([blob], `thai-report-${todayStr()}.png`, { type: 'image/png' });
+      if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file] }); return; }
+      const a = h('a', { href: URL.createObjectURL(blob), download: file.name }); document.body.append(a); a.click(); a.remove();
+    } catch (e) { if (e?.name !== 'AbortError') saveMsg.textContent = t('report.save_failed'); }
+  };
+  body.append(pick, h('section', { class: 'card infographic no-print' }, h('h2', {}, t('report.infographic')),
+    h('img', { class: 'infographic-img', src: svgUrl, alt: t('report.title') }),
+    h('button', { class: 'primary', onclick: savePng }, t('report.save_image')), saveMsg),
+    h('section', { class: 'card report' },
     h('div', { class: 'row between' }, h('h2', {}, t('report.title')), h('span', { class: 'chip' }, t(`report.period.${days}`))),
     h('div', { class: 'stats' }, num(r.lessonCount, t('report.lessons')), num(r.newWords.length, t('report.new_words')), num(r.mastered, t('report.mastered')), num(r.due, t('report.due'))),
     r.accuracy != null && h('p', { class: 'muted' }, t('report.line', { acc: Math.round(r.accuracy * 100), words: r.totalWords, turns: r.turns })),

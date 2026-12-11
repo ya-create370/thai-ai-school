@@ -215,5 +215,9 @@
   "report.print": "印刷 / PDFで保存",
   "report.line": "正答率 {acc}% ・ 単語 {words}語 ・ やりとり {turns}回",
   "report.kind_n": "{k} {n}",
-  "report.sep": " ・ "
+  "report.sep": " ・ ",
+  "report.infographic": "1枚の図解",
+  "report.save_image": "画像として保存・共有",
+  "report.save_failed": "画像を作れませんでした。もう一度お試しください。",
+  "report.info_cheer": "ゆっくりでも、確実に前へ！"
 }

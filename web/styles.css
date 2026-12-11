@@ -153,3 +153,5 @@ main.lesson { padding-bottom: 150px; }
 .mascot { width: 104px; height: 104px; } .mascot img { width: 100%; height: 100%; object-fit: contain; display: block; filter: drop-shadow(0 3px 6px rgba(0,0,0,.25)); }
 .mascot.big { width: 150px; height: 150px; }
 @media (min-width: 900px) { .mascot { width: 140px; height: 140px; } .mascot.big { width: 180px; height: 180px; } }
+
+.infographic-img { width: 100%; max-width: 520px; display: block; margin: 8px auto 12px; border-radius: 12px; border: 1px solid var(--line); }
