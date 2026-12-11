@@ -220,5 +220,18 @@
   "report.save_failed": "画像を作れませんでした。もう一度お試しください。",
   "report.info_cheer": "ゆっくりでも、確実に前へ！",
   "report.print_ig": "図解を印刷 / PDF",
-  "report.print_full": "フル版（文字）を印刷 / PDF"
+  "report.print_full": "フル版（文字）を印刷 / PDF",
+  "karte.tab.levels": "レベル",
+  "level.title": "いまのレベル",
+  "level.lv": "Lv{n}",
+  "level.line": "Lv{n} {name}",
+  "level.to_next": "このレベルの修了まで あと約{k}語（次はLv{n}）",
+  "level.max": "最高レベルの目安に到達しました！",
+  "level.goal": "このレベルの目標",
+  "level.guide": "目安",
+  "level.score": "習得語数（目安）: {n}語",
+  "level.all": "全21レベルを見る",
+  "level.here": "いまここ",
+  "level.vocab": "目標 {n}語",
+  "level.explain": "習得語数は、各単語の習得度（0〜4）を合計した換算値です。覚えるほど、復習で定着するほど増えます。語数や目安は仮の設定で、実際のペースを見て調整します。"
 }

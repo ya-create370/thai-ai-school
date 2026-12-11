@@ -45,7 +45,8 @@ export function infographicSvg(r, L, mascot) {
 <text x="60" y="100" font-size="30" font-weight="700" fill="#E9C46A">${esc(L.app)}</text>
 <text x="60" y="180" font-size="62" font-weight="800" fill="#fff">${esc(L.title)}</text>
 <text x="60" y="236" font-size="28" fill="#cfe3dd">${esc(L.period)}　${esc(L.date)}</text>
-<text x="60" y="330" font-size="28" fill="#f0d48a">${esc(cut(L.cheer, 24))}</text>
+${L.level ? `<text x="60" y="290" font-size="34" font-weight="800" fill="#E9C46A">${esc(L.level)}</text>` : ''}
+<text x="60" y="350" font-size="28" fill="#f0d48a">${esc(cut(L.cheer, 24))}</text>
 ${mascot ? `<image href="${mascot}" xlink:href="${mascot}" x="700" y="20" width="340" height="340"/>` : ''}
 ${tiles}
 ${parts.join('\n')}

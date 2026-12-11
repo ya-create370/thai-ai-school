@@ -160,3 +160,6 @@ main.lesson { padding-bottom: 150px; }
 .mascot.small { width: 56px; height: 56px; } .rate2 { display: grid; gap: 8px; margin-top: 8px; }
 @media print { body[data-print="full"] .infographic { display: none !important; } body:not([data-print="full"]) .report { display: none !important; }
   .report { border: 0; padding: 0; } .report .stats { break-inside: avoid; } .word, .item { break-inside: avoid; } @page { size: A4; margin: 12mm; } }
+
+.level-name { font-size: 20px; margin: 4px 0 8px; } .level-card .meter { margin: 6px 0; }
+.level-row.current { border: 2px solid var(--gold); border-radius: 12px; background: var(--card); } .level-row.passed { opacity: .65; }

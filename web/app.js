@@ -6,6 +6,7 @@ import { milestone, pickIndex, streakDays, timeOfDay } from './cheer.js';
 import { mascotSrc } from './mascot.js';
 import { review as srsReview } from './srs.js';
 import { buildReport } from './report.js';
+import { levelState, masteryScore } from './levels.js';
 import { W as IG_W, infographicSvg } from './infographic.js';
 import { canRecord, closeMic, openMic, recordUtterance } from './recorder.js';
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
@@ -119,13 +120,32 @@ async function loadProfile() {
   return S.profile;
 }
 
+async function loadLevels(lang) {             // 学習言語ごとのレベル定義（取れなければ null：レベル表示だけ出さない）
+  S.levels = S.levels || {};
+  if (S.levels[lang] === undefined) S.levels[lang] = await fetch(`levels/${lang}.json`, { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  return S.levels[lang];
+}
+function levelLine(st) { return t('level.line', { n: st.level.lv, name: st.level.name }); }
+function levelCard(levels, score, { link = true } = {}) {
+  const st = levelState(levels, score);
+  return h('section', { class: 'card level-card' },
+    h('div', { class: 'row between' }, h('h2', {}, t('level.title')), h('span', { class: 'chip' }, st.level.stage)),
+    h('p', { class: 'level-name' }, h('b', {}, t('level.lv', { n: st.level.lv })), ` ${st.level.name}`),
+    h('div', { class: 'meter' }, h('i', { class: 'ok', style: `width:${Math.round(st.progress * 100)}%` })),
+    h('p', { class: 'muted' }, st.done ? t('level.max') : t('level.to_next', { k: st.toNext, n: st.level.lv + 1 })),
+    h('h3', {}, t('level.goal')), h('p', {}, st.level.can),
+    st.level.note && h('p', { class: 'muted small' }, `${t('level.guide')}: ${st.level.note}`),
+    h('p', { class: 'muted small' }, t('level.score', { n: Math.floor(score) })),
+    link && h('button', { class: 'ghost', onclick: () => { S.karteTab = 'levels'; go('karte'); } }, t('level.all')));
+}
+
 async function renderHome() {
   mount(...shell('home', spinner()));
   const p = await loadProfile();
   const lang = p.target_language;
   const today = todayStr();
   const cnt = (table, build) => build(sb.from(table).select('id', { count: 'exact', head: true }).eq('language', lang));
-  const [ls, due1, due2, due3, mis, active, used, recent, days] = await Promise.all([
+  const [ls, due1, due2, due3, mis, active, used, recent, days, vmast, levels] = await Promise.all([
     sb.from('learning_state').select('*').eq('language', lang).maybeSingle(),
     cnt('vocabulary', (q) => q.lte('next_review_date', today)),
     cnt('grammar', (q) => q.lte('next_review_date', today)),
@@ -135,6 +155,8 @@ async function renderHome() {
     sb.rpc('usage_since', { p_since: monthStart() }),
     sb.from('lessons').select('id,started_at,status,turn_count,summary').eq('language', lang).order('started_at', { ascending: false }).limit(5),
     sb.from('lessons').select('started_at').eq('language', lang).gte('started_at', new Date(Date.now() - 120 * 86400000).toISOString()).order('started_at', { ascending: false }).limit(300),
+    sb.from('vocabulary').select('mastery').eq('language', lang).limit(5000),
+    loadLevels(lang),
   ]);
   const limit = p.monthly_budget_jpy ?? cfg.MONTHLY_BUDGET_JPY_DEFAULT;
   const usedJpy = Number(used.data ?? 0);
@@ -185,6 +207,7 @@ async function renderHome() {
           h('p', { class: 'pre' }, ls.data?.next_plan || t('home.no_plan'))),
         recentCard),
       h('div', { class: 'home-side' },
+        levels && levelCard(levels, masteryScore(vmast.data || [])),
         h('div', { class: 'stats' },
           stat(ls.data?.lesson_count, t('home.stat.lessons')),
           stat((due1.count ?? 0) + (due2.count ?? 0) + (due3.count ?? 0), t('home.stat.due')),
@@ -621,7 +644,7 @@ async function renderKarte() {
   mount(...shell('karte', spinner()));
   const p = S.profile || await loadProfile();
   const lang = p.target_language;
-  const tabs = ['overview', 'cards', 'report', 'vocabulary', 'grammar', 'mistakes', 'lessons'];
+  const tabs = ['overview', 'levels', 'cards', 'report', 'vocabulary', 'grammar', 'mistakes', 'lessons'];
   const tabBar = h('div', { class: 'subtabs', role: 'tablist' }, tabs.map((id) =>
     h('button', { role: 'tab', 'aria-selected': id === S.karteTab, class: id === S.karteTab ? 'active' : '',
       onclick: () => { S.karteTab = id; renderKarte(); } }, t(`karte.tab.${id}`))));
@@ -656,6 +679,8 @@ async function renderKarte() {
         (c + w) > 0 && h('p', { class: 'muted' }, `${t('karte.accuracy')}: ${Math.round((c / (c + w)) * 100)}%`)),
       h('section', { class: 'card' }, h('h2', {}, t('karte.skills')),
         (sk.data || []).length ? (sk.data).map((s) => h('div', { class: 'row between' }, h('span', {}, s.skill), dots(s.level))) : empty()));
+  } else if (S.karteTab === 'levels') {
+    await renderLevels(body, lang);
   } else if (S.karteTab === 'cards') {
     await renderCards(body, lang);
   } else if (S.karteTab === 'report') {
@@ -688,6 +713,17 @@ async function renderKarte() {
       l.summary && h('div', { class: 'pre' }, l.summary),
       l.status === 'active' && h('button', { onclick: () => resumeLesson(l.id) }, t('home.resume')))) : [empty()]));
   }
+}
+
+/* ---------- レベル一覧 ---------- */
+async function renderLevels(body, lang) {
+  const [levels, vm] = await Promise.all([loadLevels(lang), sb.from('vocabulary').select('mastery').eq('language', lang).limit(5000)]);
+  if (!levels) { body.append(h('p', { class: 'muted' }, t('common.none'))); return; }
+  const score = masteryScore(vm.data || []); const st = levelState(levels, score);
+  body.append(levelCard(levels, score, { link: false }), h('p', { class: 'muted small' }, t('level.explain')),
+    levels.map((l) => h('div', { class: `item level-row${l.lv === st.level.lv ? ' current' : ''}${l.lv < st.level.lv || st.done ? ' passed' : ''}` },
+      h('div', { class: 'row between' }, h('b', {}, `${t('level.lv', { n: l.lv })}　${l.name}`), h('span', { class: 'chip' }, l.lv === st.level.lv && !st.done ? t('level.here') : l.stage)),
+      h('div', {}, l.can), h('div', { class: 'muted small' }, [t('level.vocab', { n: l.vocab }), l.note].filter(Boolean).join(t('report.sep'))))));
 }
 
 /* ---------- 単語帳（フラッシュカード） ---------- */
@@ -748,12 +784,13 @@ function printReport(kind) {                       // ig=図解を1ページ、f
 async function renderReport(body, lang) {
   const days = S.reportDays ?? 7;
   const sinceIso = days ? new Date(Date.now() - days * 86400000).toISOString() : null;
-  const [lsn, vocab, gram, mis, st] = await Promise.all([
+  const [lsn, vocab, gram, mis, st, levels] = await Promise.all([
     sb.from('lessons').select('started_at,turn_count,summary').eq('language', lang).order('started_at', { ascending: false }).limit(300),
     sb.from('vocabulary').select('term,reading,readings,meaning,created_at,mastery,correct_count,wrong_count,next_review_date').eq('language', lang).limit(2000),
     sb.from('grammar').select('created_at').eq('language', lang).limit(1000),
     sb.from('mistakes').select('created_at,category').eq('language', lang).limit(1000),
     sb.from('learning_state').select('next_plan').eq('language', lang).maybeSingle(),
+    loadLevels(lang),
   ]);
   const r = buildReport({ lessons: lsn.data || [], vocab: vocab.data || [], grammar: gram.data || [], mistakes: mis.data || [], sinceIso, today: todayStr() });
   const fmt = (iso) => new Date(iso).toLocaleDateString(undefined, { month: 'numeric', day: 'numeric' });
@@ -762,7 +799,7 @@ async function renderReport(body, lang) {
   const num = (n, label) => h('div', { class: 'stat' }, h('b', {}, n), h('span', {}, label));
   const asDataUri = (src) => fetch(src).then((x) => x.blob()).then((b) => new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => res(null); fr.readAsDataURL(b); })).catch(() => null);
   const kindNames = Object.fromEntries(['prosody', 'vocabulary', 'grammar', 'context'].map((k) => [k, t(`category.${k}`)]));
-  const svg = infographicSvg(r, { app: t('app.name'), title: t('report.title'), period: t(`report.period.${days}`), date: fmt(new Date().toISOString()), cheer: t('report.info_cheer'),
+  const svg = infographicSvg(r, { app: t('app.name'), title: t('report.title'), period: t(`report.period.${days}`), date: fmt(new Date().toISOString()), cheer: t('report.info_cheer'), level: levels ? levelLine(levelState(levels, masteryScore(vocab.data || []))) : '',
     lessons: t('report.lessons'), newWords: t('report.new_words'), mastered: t('report.mastered'), due: t('report.due'), newList: t('report.new_words_list'),
     weak: t('report.weak'), kinds: t('report.mistake_kinds'), none: t('common.none'), kindNames }, await asDataUri(mascotSrc('cheer')));
   const svgUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
@@ -783,6 +820,7 @@ async function renderReport(body, lang) {
     h('button', { class: 'primary no-print', onclick: savePng }, t('report.save_image')), saveMsg),
     h('section', { class: 'card report' },
     h('div', { class: 'row between' }, h('div', { class: 'row' }, mascotEl('cheer', 'small'), h('h2', {}, t('report.title'))), h('span', { class: 'chip' }, t(`report.period.${days}`))),
+    levels && h('p', { class: 'level-name' }, `${levelLine(levelState(levels, masteryScore(vocab.data || [])))}`),
     h('div', { class: 'stats' }, num(r.lessonCount, t('report.lessons')), num(r.newWords.length, t('report.new_words')), num(r.mastered, t('report.mastered')), num(r.due, t('report.due'))),
     r.accuracy != null && h('p', { class: 'muted' }, t('report.line', { acc: Math.round(r.accuracy * 100), words: r.totalWords, turns: r.turns })),
     h('h3', {}, t('report.new_words_list')),
