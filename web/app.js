@@ -740,6 +740,11 @@ async function renderCards(body, lang, practice = false) {
 }
 
 /* ---------- 学習レポート（AIを使わず、DBの値から集計） ---------- */
+function printReport(kind) {                       // ig=図解を1ページ、full=文字のフル版
+  document.body.dataset.print = kind;
+  window.addEventListener('afterprint', () => { delete document.body.dataset.print; }, { once: true });
+  window.print();
+}
 async function renderReport(body, lang) {
   const days = S.reportDays ?? 7;
   const sinceIso = days ? new Date(Date.now() - days * 86400000).toISOString() : null;
@@ -776,17 +781,19 @@ async function renderReport(body, lang) {
   body.append(pick, h('section', { class: 'card infographic' }, h('h2', {}, t('report.infographic')),
     h('img', { class: 'infographic-img', src: svgUrl, alt: t('report.title') }),
     h('button', { class: 'primary no-print', onclick: savePng }, t('report.save_image')), saveMsg),
-    h('section', { class: 'card report no-print' },
-    h('div', { class: 'row between' }, h('h2', {}, t('report.title')), h('span', { class: 'chip' }, t(`report.period.${days}`))),
+    h('section', { class: 'card report' },
+    h('div', { class: 'row between' }, h('div', { class: 'row' }, mascotEl('cheer', 'small'), h('h2', {}, t('report.title'))), h('span', { class: 'chip' }, t(`report.period.${days}`))),
     h('div', { class: 'stats' }, num(r.lessonCount, t('report.lessons')), num(r.newWords.length, t('report.new_words')), num(r.mastered, t('report.mastered')), num(r.due, t('report.due'))),
     r.accuracy != null && h('p', { class: 'muted' }, t('report.line', { acc: Math.round(r.accuracy * 100), words: r.totalWords, turns: r.turns })),
     h('h3', {}, t('report.new_words_list')),
-    r.newWords.length ? h('div', { class: 'wordlist' }, r.newWords.slice(0, 24).map((v) => h('div', { class: 'word' }, h('b', { lang }, v.term), h('span', { class: 'muted' }, v.meaning)))) : h('p', { class: 'muted' }, t('common.none')),
+    r.newWords.length ? h('div', { class: 'wordlist' }, r.newWords.slice(0, 60).map((v) => h('div', { class: 'word' }, h('b', { lang }, v.term), h('span', { class: 'muted' }, v.meaning)))) : h('p', { class: 'muted' }, t('common.none')),
     r.weak.length > 0 && [h('h3', {}, t('report.weak')), h('div', { class: 'wordlist' }, r.weak.map((v) => h('div', { class: 'word' }, h('b', { lang }, v.term), h('span', { class: 'muted' }, `${v.meaning} (${t('karte.correct_wrong', { c: v.correct_count, w: v.wrong_count })})`))))],
     Object.keys(r.categories).length > 0 && [h('h3', {}, t('report.mistake_kinds')), h('p', {}, Object.entries(r.categories).sort((a, b) => b[1] - a[1]).map(([k, n]) => t('report.kind_n', { k: t(`category.${k}`), n })).join(t('report.sep')))],
     r.summaries.length > 0 && [h('h3', {}, t('report.what_learned')), r.summaries.map((x) => h('p', { class: 'pre' }, `${fmt(x.date)}　${x.text}`))],
     st.data?.next_plan && [h('h3', {}, t('home.next_plan')), h('p', { class: 'pre' }, st.data.next_plan)]),
-    h('button', { class: 'no-print', onclick: () => window.print() }, t('report.print')));
+    h('div', { class: 'no-print rate2' },
+      h('button', { onclick: () => printReport('ig') }, t('report.print_ig')),
+      h('button', { onclick: () => printReport('full') }, t('report.print_full'))));
 }
 
 /* ---------- 設定 ---------- */
