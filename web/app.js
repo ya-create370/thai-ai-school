@@ -770,7 +770,7 @@ async function renderLevels(body, lang) {
   if (!levels) { body.append(h('p', { class: 'muted' }, t('common.none'))); return; }
   const score = masteryScore(vm.data || []); const st = levelFor(levels, lvStored, score); S.lv = st.level.lv;
   body.append(levelCard(levels, score, lvStored, { link: false }), h('p', { class: 'muted small' }, t('level.explain')),
-    levels.map((l) => h('div', { class: `item level-row${l.lv === st.level.lv ? ' current' : ''}${l.lv < st.level.lv ? ' passed' : ''}` },
+    ...levels.map((l) => h('div', { class: `item level-row${l.lv === st.level.lv ? ' current' : ''}${l.lv < st.level.lv ? ' passed' : ''}` },
       h('div', { class: 'row between' }, h('b', {}, `${t('level.lv', { n: l.lv })}　${l.name}`), h('span', { class: 'chip' }, l.lv === st.level.lv ? t('level.here') : l.stage)),
       h('div', {}, l.can), h('div', { class: 'muted small' }, [t('level.vocab', { n: l.vocab }), l.note].filter(Boolean).join(t('report.sep'))))));
 }
