@@ -4,6 +4,8 @@ import { barChart, lessonStats, lineChart, masteryDistribution } from './charts.
 import { canLive, prepareLive, startLive } from './live.js';
 import { milestone, pickIndex, streakDays, timeOfDay } from './cheer.js';
 import { mascotSvg } from './mascot.js';
+import { review as srsReview } from './srs.js';
+import { buildReport } from './report.js';
 import { canRecord, closeMic, openMic, recordUtterance } from './recorder.js';
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
 
@@ -168,7 +170,8 @@ async function renderHome() {
         h('p', { class: 'hero-lead' }, t(`cheer.hello.${timeOfDay(hourNow())}`)))),
     h('p', { class: 'hero-cheer' }, cheerLine),
     streak > 0 && h('p', { class: 'streak' }, `🔥 ${t('cheer.streak', { n: streak })}`),
-    startBtn);
+    startBtn,
+    h('button', { class: 'ghost-on-brand', onclick: () => { S.karteTab = 'cards'; go('karte'); } }, due1.count ? t('home.cards_due', { n: due1.count }) : t('home.cards')));
   mount(...shell('home',
     pending && h('div', { class: 'banner warn90', role: 'alert' },
       h('b', {}, t('home.pending_title')), h('p', {}, t('home.pending_body')),
@@ -616,7 +619,7 @@ async function renderKarte() {
   mount(...shell('karte', spinner()));
   const p = S.profile || await loadProfile();
   const lang = p.target_language;
-  const tabs = ['overview', 'vocabulary', 'grammar', 'mistakes', 'lessons'];
+  const tabs = ['overview', 'cards', 'report', 'vocabulary', 'grammar', 'mistakes', 'lessons'];
   const tabBar = h('div', { class: 'subtabs', role: 'tablist' }, tabs.map((id) =>
     h('button', { role: 'tab', 'aria-selected': id === S.karteTab, class: id === S.karteTab ? 'active' : '',
       onclick: () => { S.karteTab = id; renderKarte(); } }, t(`karte.tab.${id}`))));
@@ -651,6 +654,10 @@ async function renderKarte() {
         (c + w) > 0 && h('p', { class: 'muted' }, `${t('karte.accuracy')}: ${Math.round((c / (c + w)) * 100)}%`)),
       h('section', { class: 'card' }, h('h2', {}, t('karte.skills')),
         (sk.data || []).length ? (sk.data).map((s) => h('div', { class: 'row between' }, h('span', {}, s.skill), dots(s.level))) : empty()));
+  } else if (S.karteTab === 'cards') {
+    await renderCards(body, lang);
+  } else if (S.karteTab === 'report') {
+    await renderReport(body, lang);
   } else if (S.karteTab === 'vocabulary') {
     const { data } = await sb.from('vocabulary').select('*').eq('language', lang).order('updated_at', { ascending: false }).limit(300);
     body.append(...(data?.length ? data.map((v) => h('div', { class: 'item' },
@@ -679,6 +686,84 @@ async function renderKarte() {
       l.summary && h('div', { class: 'pre' }, l.summary),
       l.status === 'active' && h('button', { onclick: () => resumeLesson(l.id) }, t('home.resume')))) : [empty()]));
   }
+}
+
+/* ---------- 単語帳（フラッシュカード） ---------- */
+async function renderCards(body, lang, practice = false) {
+  const today = todayStr();
+  let q = sb.from('vocabulary').select('*').eq('language', lang).limit(20);
+  q = practice ? q.order('mastery', { ascending: true }).order('updated_at', { ascending: true }) : q.lte('next_review_date', today).order('next_review_date', { ascending: true });
+  const { data, error } = await q;
+  body.replaceChildren();
+  if (error) { body.append(h('p', { class: 'error', role: 'alert' }, t('error.unknown'))); return; }
+  const deck = data || [];
+  if (!deck.length) {
+    body.append(h('section', { class: 'card center' }, mascotEl('cheer', 'big'), h('p', {}, t(practice ? 'cards.none_at_all' : 'cards.none_due')),
+      !practice && h('button', { onclick: () => renderCards(body, lang, true) }, t('cards.practice'))));
+    return;
+  }
+  const tally = { again: 0, hazy: 0, got: 0 };
+  let i = 0, flipped = false;
+  const draw = (errMsg) => {
+    if (i >= deck.length) {
+      body.replaceChildren(h('section', { class: 'card center' }, mascotEl('cheer', 'big'),
+        h('h2', {}, t('cards.done')), h('p', {}, t('cards.done_counts', tally)),
+        h('p', { class: 'muted' }, t('cheer.done.next')),
+        h('button', { class: 'primary', onclick: () => renderCards(body, lang, practice) }, t('cards.again_round')),
+        h('button', { onclick: () => { S.karteTab = 'overview'; renderKarte(); } }, t('cards.back'))));
+      return;
+    }
+    const v = deck[i]; const rd = [readingOf(v), v.prosody].filter(Boolean).join(' · ');
+    const rate = (key, quality) => async () => {
+      const st = srsReview({ mastery: v.mastery, ease: Number(v.ease), intervalDays: v.interval_days, repetitions: v.repetitions }, quality, today);
+      const { error: e } = await sb.from('vocabulary').update({
+        mastery: st.mastery, interval_days: st.intervalDays, repetitions: st.repetitions, next_review_date: st.nextReviewDate, last_reviewed_at: new Date().toISOString(),
+        correct_count: v.correct_count + (quality >= 3 ? 1 : 0), wrong_count: v.wrong_count + (quality < 3 ? 1 : 0) }).eq('id', v.id);
+      if (e) { draw(t('cards.save_failed')); return; }          // 保存失敗は隠さず、同じカードで再試行できる
+      tally[key] += 1; i += 1; flipped = false; draw();
+    };
+    body.replaceChildren(
+      h('p', { class: 'muted center', role: 'status' }, t('cards.progress', { n: i + 1, max: deck.length })),
+      h('button', { class: 'flash', type: 'button', 'aria-label': t('cards.flip'), onclick: () => { flipped = !flipped; draw(); } },
+        h('span', { class: 'flash-term', lang }, v.term), rd && h('span', { class: 'muted' }, rd),
+        flipped ? [h('span', { class: 'flash-meaning' }, v.meaning), v.example && h('span', { class: 'muted' }, v.example)] : h('span', { class: 'muted small' }, t('cards.tap'))),
+      errMsg && h('p', { class: 'error', role: 'alert' }, errMsg),
+      h('div', { class: 'row' }, h('button', { type: 'button', onclick: () => speak(v.term) }, `🔊 ${t('cards.listen')}`)),
+      flipped && h('div', { class: 'rate' },
+        h('button', { onclick: rate('again', 2) }, t('cards.again')),
+        h('button', { onclick: rate('hazy', 3) }, t('cards.hazy')),
+        h('button', { class: 'primary', onclick: rate('got', 4) }, t('cards.got'))));
+  };
+  draw();
+}
+
+/* ---------- 学習レポート（AIを使わず、DBの値から集計） ---------- */
+async function renderReport(body, lang) {
+  const days = S.reportDays ?? 7;
+  const sinceIso = days ? new Date(Date.now() - days * 86400000).toISOString() : null;
+  const [lsn, vocab, gram, mis, st] = await Promise.all([
+    sb.from('lessons').select('started_at,turn_count,summary').eq('language', lang).order('started_at', { ascending: false }).limit(300),
+    sb.from('vocabulary').select('term,reading,readings,meaning,created_at,mastery,correct_count,wrong_count,next_review_date').eq('language', lang).limit(2000),
+    sb.from('grammar').select('created_at').eq('language', lang).limit(1000),
+    sb.from('mistakes').select('created_at,category').eq('language', lang).limit(1000),
+    sb.from('learning_state').select('next_plan').eq('language', lang).maybeSingle(),
+  ]);
+  const r = buildReport({ lessons: lsn.data || [], vocab: vocab.data || [], grammar: gram.data || [], mistakes: mis.data || [], sinceIso, today: todayStr() });
+  const fmt = (iso) => new Date(iso).toLocaleDateString(undefined, { month: 'numeric', day: 'numeric' });
+  const pick = h('div', { class: 'subtabs no-print', role: 'tablist' }, [7, 30, 0].map((d) =>
+    h('button', { role: 'tab', 'aria-selected': d === days, class: d === days ? 'active' : '', onclick: () => { S.reportDays = d; renderKarte(); } }, t(`report.period.${d}`))));
+  const num = (n, label) => h('div', { class: 'stat' }, h('b', {}, n), h('span', {}, label));
+  body.append(pick, h('section', { class: 'card report' },
+    h('div', { class: 'row between' }, h('h2', {}, t('report.title')), h('span', { class: 'chip' }, t(`report.period.${days}`))),
+    h('div', { class: 'stats' }, num(r.lessonCount, t('report.lessons')), num(r.newWords.length, t('report.new_words')), num(r.mastered, t('report.mastered')), num(r.due, t('report.due'))),
+    r.accuracy != null && h('p', { class: 'muted' }, t('report.line', { acc: Math.round(r.accuracy * 100), words: r.totalWords, turns: r.turns })),
+    h('h3', {}, t('report.new_words_list')),
+    r.newWords.length ? h('div', { class: 'wordlist' }, r.newWords.slice(0, 24).map((v) => h('div', { class: 'word' }, h('b', { lang }, v.term), h('span', { class: 'muted' }, v.meaning)))) : h('p', { class: 'muted' }, t('common.none')),
+    r.weak.length > 0 && [h('h3', {}, t('report.weak')), h('div', { class: 'wordlist' }, r.weak.map((v) => h('div', { class: 'word' }, h('b', { lang }, v.term), h('span', { class: 'muted' }, `${v.meaning} (${t('karte.correct_wrong', { c: v.correct_count, w: v.wrong_count })})`))))],
+    Object.keys(r.categories).length > 0 && [h('h3', {}, t('report.mistake_kinds')), h('p', {}, Object.entries(r.categories).sort((a, b) => b[1] - a[1]).map(([k, n]) => t('report.kind_n', { k: t(`category.${k}`), n })).join(t('report.sep')))],
+    r.summaries.length > 0 && [h('h3', {}, t('report.what_learned')), r.summaries.map((x) => h('p', { class: 'pre' }, `${fmt(x.date)}　${x.text}`))],
+    st.data?.next_plan && [h('h3', {}, t('home.next_plan')), h('p', { class: 'pre' }, st.data.next_plan)]),
+    h('button', { class: 'no-print', onclick: () => window.print() }, t('report.print')));
 }
 
 /* ---------- 設定 ---------- */
