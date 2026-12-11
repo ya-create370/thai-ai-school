@@ -3,7 +3,7 @@ import { chunkForTts, cleanForSpeech, splitByScript, targetSegments, toPlayable 
 import { barChart, lessonStats, lineChart, masteryDistribution } from './charts.js';
 import { canLive, prepareLive, startLive } from './live.js';
 import { milestone, pickIndex, streakDays, timeOfDay } from './cheer.js';
-import { mascotSvg } from './mascot.js';
+import { mascotSrc } from './mascot.js';
 import { review as srsReview } from './srs.js';
 import { buildReport } from './report.js';
 import { canRecord, closeMic, openMic, recordUtterance } from './recorder.js';
@@ -44,7 +44,7 @@ const todayStr = () => new Intl.DateTimeFormat('en-CA', { timeZone: cfg.TIMEZONE
 const monthStart = () => `${todayStr().slice(0, 7)}-01T00:00:00${cfg.TIMEZONE_OFFSET}`;
 const dayOf = (iso) => new Intl.DateTimeFormat('en-CA', { timeZone: cfg.TIMEZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso));
 const hourNow = () => Number(new Intl.DateTimeFormat('en-GB', { timeZone: cfg.TIMEZONE, hour: '2-digit', hour12: false }).format(new Date())) % 24;
-function mascotEl(mood, cls = '') { const el = h('div', { class: `mascot ${cls}`.trim() }); el.innerHTML = mascotSvg(mood); return el; }   // 固定のSVG（外部入力なし）
+const mascotEl = (mood, cls = '') => h('div', { class: `mascot ${cls}`.trim() }, h('img', { src: mascotSrc(mood), alt: t('home.mascot_name'), width: 384, height: 384, decoding: 'async' }));
 const spinner = () => h('p', { class: 'muted center', role: 'status' }, t('common.loading'));
 
 /* ---------- Edge Function 呼び出し ---------- */
@@ -104,6 +104,7 @@ function renderLogin(message) {
     if (kind === 'signup' && !data.session) { msg.textContent = t('auth.confirm_email'); msg.className = 'muted'; return; }
   };
   mount(h('main', { class: 'auth' },
+    mascotEl('happy', 'big'),
     h('h1', {}, t('app.name')),
     h('form', { onsubmit: run('login') }, email, pass, msg,
       h('button', { class: 'primary', type: 'submit' }, t('auth.login')),
@@ -164,7 +165,7 @@ async function renderHome() {
     : t(`cheer.daily.${pickIndex(today, 10) + 1}`);
   const startCard = h('section', { class: 'hero' },
     h('div', { class: 'hero-top' },
-      mascotEl(doneToday ? 'cheer' : away ? 'rest' : 'happy'),
+      mascotEl(doneToday ? 'joy' : away ? 'rest' : 'happy'),
       h('div', {},
         h('p', { class: 'hero-th', lang: p.target_language }, t('home.greeting_target')),
         h('p', { class: 'hero-lead' }, t(`cheer.hello.${timeOfDay(hourNow())}`)))),
@@ -698,7 +699,7 @@ async function renderCards(body, lang, practice = false) {
   if (error) { body.append(h('p', { class: 'error', role: 'alert' }, t('error.unknown'))); return; }
   const deck = data || [];
   if (!deck.length) {
-    body.append(h('section', { class: 'card center' }, mascotEl('cheer', 'big'), h('p', {}, t(practice ? 'cards.none_at_all' : 'cards.none_due')),
+    body.append(h('section', { class: 'card center' }, mascotEl(practice ? 'happy' : 'joy', 'big'), h('p', {}, t(practice ? 'cards.none_at_all' : 'cards.none_due')),
       !practice && h('button', { onclick: () => renderCards(body, lang, true) }, t('cards.practice'))));
     return;
   }
@@ -706,7 +707,7 @@ async function renderCards(body, lang, practice = false) {
   let i = 0, flipped = false;
   const draw = (errMsg) => {
     if (i >= deck.length) {
-      body.replaceChildren(h('section', { class: 'card center' }, mascotEl('cheer', 'big'),
+      body.replaceChildren(h('section', { class: 'card center' }, mascotEl('joy', 'big'),
         h('h2', {}, t('cards.done')), h('p', {}, t('cards.done_counts', tally)),
         h('p', { class: 'muted' }, t('cheer.done.next')),
         h('button', { class: 'primary', onclick: () => renderCards(body, lang, practice) }, t('cards.again_round')),
