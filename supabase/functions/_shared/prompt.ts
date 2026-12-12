@@ -1,6 +1,8 @@
 import { INTERPRET_SCHEMA, LANGUAGE_NAMES, LESSON_END_SCHEMA, LEVELS, LEVEL_TEST_SCHEMA, PHOTO_SCHEMA, PROMPTS } from './generated/prompts.ts';
 import { CONFIG } from './config.ts';
 
+const readingKind = (target: string): string => CONFIG.READING_KIND[target] ?? 'ローマ字';
+
 function fill(tpl: string, vars: Record<string, string>): string {
   return tpl.replace(/\{\{([A-Z_]+)\}\}/g, (_, k) => vars[k] ?? '');
 }
@@ -17,6 +19,7 @@ export function buildSystemPrompt(a: { native: string; target: string; profileSu
   const common = fill(PROMPTS['common'], {
     NATIVE_LANGUAGE_NAME: LANGUAGE_NAMES[a.native] ?? a.native,
     TARGET_LANGUAGE_NAME: LANGUAGE_NAMES[a.target] ?? a.target,
+    READING_KIND: readingKind(a.target),
     PROFILE_SUMMARY: a.profileSummary || '（まだ要約はありません。初回です）',
     LESSON_CONTEXT: a.lessonContext,
   });
@@ -34,8 +37,10 @@ export function startInstruction(): string {
   return PROMPTS['start-instruction'].trim();
 }
 
-export function buildLessonEndPrompt(a: { profileSummary: string; transcriptText: string }): string {
+export function buildLessonEndPrompt(a: { profileSummary: string; transcriptText: string; native?: string }): string {
+  const native = a.native ?? CONFIG.DEFAULT_NATIVE_FOR_PLAIN_PROMPT;
   return fill(PROMPTS['lesson-end'], {
+    NATIVE_LANGUAGE_NAME: LANGUAGE_NAMES[native] ?? native,
     SCHEMA: JSON.stringify(LESSON_END_SCHEMA),
     PROFILE_SUMMARY: a.profileSummary || '（なし）',
     TRANSCRIPT: a.transcriptText,
@@ -53,6 +58,7 @@ export function buildLevelTestPrompt(a: { native: string; target: string; level:
   return fill(PROMPTS['level-test'], {
     NATIVE_LANGUAGE_NAME: LANGUAGE_NAMES[a.native] ?? a.native,
     TARGET_LANGUAGE_NAME: LANGUAGE_NAMES[a.target] ?? a.target,
+    READING_KIND: readingKind(a.target),
     LEVEL: String(a.level), LEVEL_NAME: a.levelName, CAN_DO: a.canDo,
     SCHEMA: JSON.stringify(LEVEL_TEST_SCHEMA), VOCAB: a.vocab || '（まだ記録がありません。このレベルの目標から基本的な語を出題する）',
   });
@@ -63,12 +69,12 @@ export function buildInterpretPrompt(a: { native: string; target: string; direct
   const dir = a.direction === 'speak'
     ? `話されているのは主に${nn}。${tn}に訳す。`
     : `話されているのは主に${tn}。${nn}に訳す。`;
-  return fill(PROMPTS['interpret'], { DIRECTION_TEXT: dir, OUT_LANGUAGE_NAME: a.direction === 'speak' ? tn : nn, NATIVE_LANGUAGE_NAME: nn, TARGET_LANGUAGE_NAME: tn });
+  return fill(PROMPTS['interpret'], { DIRECTION_TEXT: dir, READING_KIND: readingKind(a.target), OUT_LANGUAGE_NAME: a.direction === 'speak' ? tn : nn, NATIVE_LANGUAGE_NAME: nn, TARGET_LANGUAGE_NAME: tn });
 }
 
 export function buildPhotoPrompt(a: { native: string; target: string }): string {
   return fill(PROMPTS['photo'], { NATIVE_LANGUAGE_NAME: LANGUAGE_NAMES[a.native] ?? a.native, TARGET_LANGUAGE_NAME: LANGUAGE_NAMES[a.target] ?? a.target,
-    MAX_ITEMS: String(CONFIG.LIMITS.PHOTO_MAX_ITEMS) });
+    READING_KIND: readingKind(a.target), MAX_ITEMS: String(CONFIG.LIMITS.PHOTO_MAX_ITEMS) });
 }
 
 export { INTERPRET_SCHEMA, LESSON_END_SCHEMA, LEVELS, LEVEL_TEST_SCHEMA, PHOTO_SCHEMA };

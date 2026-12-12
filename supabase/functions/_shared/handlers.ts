@@ -193,7 +193,7 @@ export async function lessonEnd(d: Deps, body: AnyRec): Promise<Reply> {
       if (block.status === 402) return await saveUnsummarized('budget_exceeded', budget);
       return block;
     }
-    const prompt = buildLessonEndPrompt({ profileSummary: profile.profile_summary,
+    const prompt = buildLessonEndPrompt({ profileSummary: profile.profile_summary, native: profile.native_language,
       transcriptText: transcriptToText(lesson.transcript, CONFIG.LIMITS.MAX_TRANSCRIPT_CHARS_FOR_END) });
     let lastErrors: string[] = [];
     for (let i = 0; i < CONFIG.LIMITS.END_AI_ATTEMPTS && !ai; i++) {

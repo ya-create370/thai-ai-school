@@ -59,6 +59,9 @@ export const CONFIG = {
     END_AI_ATTEMPTS: 2,                  // JSON検証に失敗したときの再試行を含む最大回数
   },
 
+  // 学習言語ごとの「読み」の種類（プロンプトに埋め込む。画面の表示切替は web/config.js の READING_MODES）
+  READING_KIND: { th: 'ローマ字（声調記号つき）', ja: 'ひらがな（漢字にはふりがなのつもりで）' } as Record<string, string>,
+
   // 進級テスト
   LEVEL_TEST: { PASS_RATIO: 0.8, VOCAB_SAMPLE: 40 },
 

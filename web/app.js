@@ -48,12 +48,13 @@ const monthStart = () => `${todayStr().slice(0, 7)}-01T00:00:00${cfg.TIMEZONE_OF
 const dayOf = (iso) => new Intl.DateTimeFormat('en-CA', { timeZone: cfg.TIMEZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso));
 const hourNow = () => Number(new Intl.DateTimeFormat('en-GB', { timeZone: cfg.TIMEZONE, hour: '2-digit', hour12: false }).format(new Date())) % 24;
 // レベルに合わせて衣装（段階ごとの絵があれば使う。なければ基本の絵）と、輝き・レベル表示を変える
+const mdir = (lang) => cfg.MASCOT_DIR?.[lang || S.profile?.target_language || cfg.LEARNING_PAIRS?.[uiLang]] || 'mascot';
 function mascotEl(mood, cls = '') {
   const tier = S.lv ? tierOf(S.lv) : 0;
   const wide = mood === 'cheer';                       // 応援（旗）の絵だけ横長（640×512）。縦横比は崩さない
-  const img = h('img', { src: tier ? mascotTierSrc(mood, tier) : mascotSrc(mood), alt: t('home.mascot_name'), width: wide ? 640 : 512, height: 512, decoding: 'async' });
-  img.addEventListener('error', () => { const base = mascotSrc(mood); if (!img.src.endsWith(base)) { img.src = base; img.removeAttribute('width'); } }, { once: true });
-  return h('div', { class: `mascot ${wide ? 'wide ' : ''}${cls}`.trim(), 'data-tier': tier || false }, img, tier && cls !== 'small' && h('span', { class: 'mascot-lv' }, t('level.lv', { n: S.lv })));
+  const img = h('img', { src: tier ? mascotTierSrc(mood, tier, mdir()) : mascotSrc(mood, mdir()), alt: t('home.mascot_name'), width: wide ? 640 : 512, height: 512, decoding: 'async' });
+  img.addEventListener('error', () => { const base = mascotSrc(mood, mdir()); if (!img.src.endsWith(base)) { img.src = base; img.removeAttribute('width'); } }, { once: true });
+  return h('div', { class: `mascot ${wide ? 'wide ' : ''}${cls}`.trim(), 'data-tier': tier || false }, img, tier && cls !== 'small' ? h('span', { class: 'mascot-lv' }, t('level.lv', { n: S.lv })) : null);
 }
 const spinner = () => h('p', { class: 'muted center', role: 'status' }, t('common.loading'));
 
@@ -113,11 +114,16 @@ function renderLogin(message) {
     e.preventDefault();
     msg.textContent = '';
     const creds = { email: email.value.trim(), password: pass.value };
-    const { data, error } = kind === 'signup' ? await sb.auth.signUp(creds) : await sb.auth.signInWithPassword(creds);
+    const { data, error } = kind === 'signup'
+      ? await sb.auth.signUp({ ...creds, options: { data: { native_language: uiLang, target_language: cfg.LEARNING_PAIRS?.[uiLang] } } })   // 画面の言語＝母語。学ぶ言語はその組み合わせから決まる
+      : await sb.auth.signInWithPassword(creds);
     if (error) { msg.textContent = t('auth.error'); return; }
     if (kind === 'signup' && !data.session) { msg.textContent = t('auth.confirm_email'); msg.className = 'muted'; return; }
   };
+  const langs = Object.entries(cfg.UI_LANGUAGES || {});
   mount(h('main', { class: 'auth' },
+    langs.length > 1 && h('div', { class: 'subtabs', role: 'tablist' }, langs.map(([code, name]) =>
+      h('button', { type: 'button', role: 'tab', lang: code, 'aria-selected': code === uiLang, class: code === uiLang ? 'active' : '', onclick: async () => { await loadDict(code); renderLogin(); } }, name))),
     mascotEl('happy', 'big'),
     h('h1', {}, t('app.name')),
     h('form', { onsubmit: run('login') }, email, pass, msg,
@@ -128,7 +134,8 @@ function renderLogin(message) {
 /* ---------- ホーム ---------- */
 async function loadProfile() {
   const { data } = await sb.from('profiles').select('*').maybeSingle();
-  S.profile = data || { native_language: 'ja', target_language: 'th', reading_mode: 'romanization', monthly_budget_jpy: null, profile_summary: '' };
+  S.profile = data || { native_language: cfg.UI_LANGUAGE || 'ja', target_language: cfg.LEARNING_PAIRS?.[uiLang] || 'th', reading_mode: 'romanization', monthly_budget_jpy: null, profile_summary: '' };
+  if (data && data.native_language !== uiLang) await loadDict(data.native_language);   // 画面の言語は、母語に合わせる
   return S.profile;
 }
 
@@ -745,7 +752,7 @@ async function uid() { S.uid = S.uid || (await sb.auth.getUser()).data.user.id; 
 async function registerWords(lang, items, { favorite = false } = {}) {
   const user_id = await uid();
   const rows = items.filter((x) => x.term?.trim()).map((x) => ({ user_id, language: lang, term: x.term.trim(), reading: x.reading || '',
-    readings: x.reading ? { romanization: x.reading } : {}, meaning: x.meaning || '', example: x.example || '', next_review_date: tomorrowStr() }));
+    readings: x.reading ? { [cfg.READING_MODES[lang]?.[0] || 'romanization']: x.reading } : {}, meaning: x.meaning || '', example: x.example || '', next_review_date: tomorrowStr() }));
   if (!rows.length) return [];
   const up = await sb.from('vocabulary').upsert(rows, { onConflict: 'user_id,language,term', ignoreDuplicates: true });
   if (up.error) throw new Error('register_failed');
@@ -998,7 +1005,7 @@ async function renderReport(body, lang) {
   const kindNames = Object.fromEntries(['prosody', 'vocabulary', 'grammar', 'context'].map((k) => [k, t(`category.${k}`)]));
   const svg = infographicSvg(r, { app: t('app.name'), title: t('report.title'), period: t(`report.period.${days}`), date: fmt(new Date().toISOString()), cheer: t('report.info_cheer'), level: levels ? levelLine(levelFor(levels, lvStored, masteryScore(vocab.data || []))) : '',
     lessons: t('report.lessons'), newWords: t('report.new_words'), mastered: t('report.mastered'), due: t('report.due'), newList: t('report.new_words_list'),
-    weak: t('report.weak'), kinds: t('report.mistake_kinds'), none: t('common.none'), kindNames }, await asDataUri(S.lv ? mascotTierSrc('cheer', tierOf(S.lv)) : mascotSrc('cheer')));
+    weak: t('report.weak'), kinds: t('report.mistake_kinds'), none: t('common.none'), kindNames }, await asDataUri(S.lv ? mascotTierSrc('cheer', tierOf(S.lv), mdir()) : mascotSrc('cheer', mdir())));
   const svgUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
   const saveMsg = h('p', { class: 'muted', role: 'status' });
   const savePng = async () => {                       // SVG → PNG にして、共有シート（iPhone）またはダウンロード（PC）へ
@@ -1054,20 +1061,28 @@ async function renderSettings() {
 }
 
 /* ---------- 起動 ---------- */
-async function boot() {
-  try {
-    const res = await fetch(`./i18n/${cfg.UI_LANGUAGE || 'ja'}.json`);
-    dict = await res.json();
-  } catch { dict = {}; }
+let uiLang = cfg.UI_LANGUAGE || 'ja';
+async function loadDict(lang) {                 // 画面の文言を読み込む（母語ごとのファイル。なければ既定の言語）
+  let d = null;
+  for (const l of [lang, cfg.UI_LANGUAGE || 'ja']) {
+    try { const res = await fetch(`./i18n/${l}.json`); if (res.ok) { d = await res.json(); uiLang = l; break; } } catch { /* 次の候補へ */ }
+  }
+  dict = d || {};
+  store.set('ui_lang', uiLang);
+  document.documentElement.lang = uiLang;
   document.title = t('app.name');
+}
+async function boot() {
+  const saved = store.get('ui_lang');
+  await loadDict(cfg.UI_LANGUAGES?.[saved] ? saved : (cfg.UI_LANGUAGE || 'ja'));
   if (!cfg.SUPABASE_URL || !cfg.SUPABASE_ANON_KEY) { mount(h('main', {}, h('p', { class: 'error' }, t('setup.missing_config')))); return; }
   sb = createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
   sb.auth.onAuthStateChange((event, session) => {
-    if (event === 'SIGNED_OUT') { S.authed = false; S.profile = null; S.lesson = null; renderLogin(); }
-    else if (event === 'SIGNED_IN' && session && !S.authed) { S.authed = true; renderHome(); }   // 再フォーカス時の再発火で授業を中断しない
+    if (event === 'SIGNED_OUT') { S.authed = false; S.profile = null; S.lesson = null; S.lv = 0; S.levels = null; renderLogin(); }
+    else if (event === 'SIGNED_IN' && session && !S.authed) { S.authed = true; loadProfile().then(renderHome); }   // 再フォーカス時の再発火で授業を中断しない
   });
   const { data } = await sb.auth.getSession();
-  if (data.session) { S.authed = true; renderHome(); } else renderLogin();
+  if (data.session) { S.authed = true; await loadProfile(); renderHome(); } else renderLogin();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
 }
 boot();

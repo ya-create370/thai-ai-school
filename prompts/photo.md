@@ -6,7 +6,7 @@
 - `scene`: 写真に何が写っているかを、{{NATIVE_LANGUAGE_NAME}}で1文。
 - `items`: 最大{{MAX_ITEMS}}個。実用性の高い順。同じ語を重ねない。
   - `term`: 写真にある{{TARGET_LANGUAGE_NAME}}の語・短い表現（綴りはそのまま）
-  - `reading`: {{NATIVE_LANGUAGE_NAME}}話者が読めるローマ字の読み
+  - `reading`: {{NATIVE_LANGUAGE_NAME}}話者が読める形（{{READING_KIND}}）の読み
   - `meaning`: {{NATIVE_LANGUAGE_NAME}}での意味
   - `example`: 短い例文（{{TARGET_LANGUAGE_NAME}}。なければ空文字）
   - `note`: 場面の補足（任意。自信がない場合は「要確認」と書く）

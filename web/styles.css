@@ -198,3 +198,5 @@ main.lesson { padding-bottom: 150px; }
 .warn-chip { background: var(--gold-bg); color: var(--gold-ink); }
 .interp-actions { margin-top: 8px; flex-wrap: wrap; gap: 8px; }
 @media (min-width: 900px) { .interp-card.caption .interp-main { font-size: 34px; } }
+
+.auth .subtabs { justify-content: center; padding: 0; margin: 0 auto 8px; }

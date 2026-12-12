@@ -144,3 +144,32 @@ npx supabase functions deploy photo-learn --remote
 - 写真で学ぶ（`photo-learn`）：看板・メニューなどの文字から、語の意味と読みを出す。写真は保存しない。気に入った語は単語帳に登録し、その場で練習できる
 - お気に入り：単語帳・通訳・写真の結果に★。カルテの「単語」で絞り込み、単語帳の「お気に入りを練習する」で練習
 - どれも、他の機能と同じ月額上限（予算ガード）に合算される。字幕を長時間使うと費用が増えるので、上限に注意
+
+## 日本語学習版（タイ語話者向け。第2段階のプロトタイプ）
+同じアプリ・同じSupabaseで、アカウントごとに「母語→学習言語」が決まります。ログイン画面の「日本語／ภาษาไทย」で画面の言語を選んで新規登録すると、
+**ภาษาไทย を選んだアカウントは、タイ語の画面で日本語を学ぶ**（先生は日本語教師、マスコットは招き猫「マネキ」）設定になります。許可しているのは ja→th と th→ja の2通りだけです。
+
+**データベースの変更（登録時の言語選択）が必要です。**
+
+```bash
+npx supabase db push --remote
+```
+
+関数は、先生の指示文（`prompts/teacher.ja-for-th.md` など）を含むため、再デプロイが必要です。
+
+```bash
+npx supabase functions deploy lesson-start --remote
+npx supabase functions deploy lesson-chat --remote
+npx supabase functions deploy lesson-end --remote
+npx supabase functions deploy lesson-live-token --remote
+npx supabase functions deploy level-test-start --remote
+npx supabase functions deploy interpret --remote
+npx supabase functions deploy photo-learn --remote
+```
+
+- 日本語版の先生：`prompts/teacher.ja-for-th.md`（N5から・家庭と旅行・1回15分）
+- レベル表：`web/levels/ja.json`（21段階。Lv12がN5の目安。名前・目標はタイ語で記述）
+- 画面の文言：`web/i18n/th.json`（日本語版と同じキー。**タイ語話者による確認が必要**）
+- マスコット：`web/mascot-ja/`（7段階×4表情）
+- 既存のアカウント（ja→th）はそのまま。奥様のアカウントは、**新しいメールアドレスで新規登録**してください（すでに登録済みのアカウントの言語は、画面からは変えられません）。
+- 奥様の月額上限は、ログイン後の「ตั้งค่า（設定）」で少なめ（例：1000円）に設定できます。

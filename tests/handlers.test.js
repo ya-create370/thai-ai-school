@@ -318,7 +318,7 @@ test('授業の文脈: 復習候補に復習日が付き、先生の指示に忘
 test('音声会話の指示に「学習言語の語は学習言語の発音で言う」が入る', async () => {
   const { deps, calls } = makeEnv({ lesson: liveLesson() });
   await lessonLiveToken(deps, { lesson_id: 'L1' });
-  assert.ok(calls.live[0].system.includes('タイ語の発音') && calls.live[0].system.includes('カタカナ語'));
+  assert.ok(calls.live[0].system.includes('タイ語の発音') && calls.live[0].system.includes('外来語'));
 });
 
 test('live-token: 先生の話す言語を母語に固定し、母語以外で話さない指示が入る', async () => {

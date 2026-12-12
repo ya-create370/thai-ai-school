@@ -3,7 +3,12 @@
 window.APP_CONFIG = {
   SUPABASE_URL: 'https://ipfmorvdkostguikqdet.supabase.co',
   SUPABASE_ANON_KEY: 'sb_publishable_QkI4XiqaTyvxUayINqs9pw_OuQrccM4',
-  UI_LANGUAGE: 'ja',
+  UI_LANGUAGE: 'ja',                 // ログイン前の既定の画面言語（ログイン後は、母語に合わせる）
+  // 画面言語（母語）の選択肢と、その母語の人が学ぶ言語。ログイン画面の切り替えと新規登録に使う
+  UI_LANGUAGES: { ja: '日本語', th: 'ภาษาไทย' },
+  LEARNING_PAIRS: { ja: 'th', th: 'ja' },
+  // 学習言語ごとのマスコットの置き場所
+  MASCOT_DIR: { th: 'mascot', ja: 'mascot-ja' },
   TIMEZONE: 'Asia/Bangkok',
   TIMEZONE_OFFSET: '+07:00',
   MAX_TURNS_PER_LESSON: 40,          // supabase/functions/_shared/config.ts と同じ値にする（表示用）
