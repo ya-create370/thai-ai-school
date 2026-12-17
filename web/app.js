@@ -950,7 +950,7 @@ async function renderPhoto() {
         const box = h('div'); mount(...shell('photo', box)); await renderCards(box, lang, false, deck);
       } catch { e.currentTarget.disabled = false; showNotice(t('fav.save_failed')); } } }, t('photo.practice'));
     out.replaceChildren(h('img', { class: 'photo-preview', src: preview, alt: '' }), res.scene && h('p', { class: 'muted' }, res.scene),
-      res.items.length ? [...cards, practice] : h('p', { class: 'muted' }, t('photo.none')));
+      ...(res.items.length ? [...cards, practice] : [h('p', { class: 'muted' }, t('photo.none'))]));   // 標準のDOM操作は配列を展開しない
   }
   mount(...shell('photo', h('section', { class: 'card' }, h('h2', {}, t('photo.title')), h('p', { class: 'muted' }, t('photo.help')),
     h('div', { class: 'row' }, pick(true), pick(false)), h('p', { class: 'muted small' }, t('photo.privacy'))), status, err, out));
