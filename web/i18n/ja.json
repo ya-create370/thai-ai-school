@@ -302,5 +302,6 @@
   "listen.pause": "中断する（続きから再開できます）",
   "listen.score": "{t}問中{c}問正解",
   "listen.saved": "保存しました。間違えた語は、あとで復習に出ます。",
+  "listen.voice_note": "AIの声です。最初は数秒かかることがあります。",
   "listen.chip": "聞く練習"
 }

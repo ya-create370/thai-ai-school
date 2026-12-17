@@ -291,14 +291,15 @@ function stopSpeaking() {
 }
 
 // 高品質の声（Gemini TTS。サーバー経由・費用は月額上限に含まれる）
-async function cloudAudioUrl(text) {
-  if (ttsCache.has(text)) return ttsCache.get(text);
+function cloudAudioUrl(text) {          // 生成中の同じ文を二重に頼まないよう、Promise を保持する
+  if (!ttsCache.has(text)) ttsCache.set(text, fetchAudioUrl(text).catch((e) => { ttsCache.delete(text); throw e; }));
+  return ttsCache.get(text);
+}
+async function fetchAudioUrl(text) {
   const r = await callFn('lesson-speak', { text });
   if (!r.ok || !r.body?.audio) throw new Error(r.body?.error || 'tts_failed');
   const { bytes, type } = toPlayable(r.body.audio, r.body.mime);
-  const url = URL.createObjectURL(new Blob([bytes], { type }));
-  ttsCache.set(text, url);
-  return url;
+  return URL.createObjectURL(new Blob([bytes], { type }));
 }
 function playUrl(url) {
   return new Promise((resolve, reject) => {
@@ -326,11 +327,11 @@ function browserSpeak(text, onDone, slow = 1) {
   return true;
 }
 
-async function speak(text, onDone) {
+async function speak(text, onDone, { cloud = false, slow = false } = {}) {
   stopSpeaking();
   const my = speakToken;
   const clean = cleanForSpeech(text).slice(0, 500);
-  if (V.cloud && clean) {
+  if ((V.cloud || cloud) && clean) {
     // 文ごとに分け、音声を並列で作りながら先頭から順に再生する（最初の音が出るまでを短くする）
     const chunks = chunkForTts(clean);
     const urls = chunks.map((c) => cloudAudioUrl(c).catch(() => null));
@@ -339,6 +340,7 @@ async function speak(text, onDone) {
       if (my !== speakToken) return true;       // 途中で止められた
       try {
         if (!url) throw new Error('tts_failed');
+        player.defaultPlaybackRate = slow ? 0.75 : 1;       // 「ゆっくり」は同じ音声を遅く再生（追加費用なし）
         await playUrl(url);
       } catch {
         if (my !== speakToken) return true;
@@ -346,13 +348,13 @@ async function speak(text, onDone) {
           V.warnedFallback = true;
           const e = document.querySelector('.composer .error'); if (e) e.textContent = t('voice.cloud_fallback');
         }
-        return browserSpeak(chunks.slice(i).join(' '), onDone);
+        return browserSpeak(chunks.slice(i).join(' '), onDone, slow ? 0.7 : 1);
       }
     }
     if (my === speakToken) onDone?.();
     return true;
   }
-  return browserSpeak(text, onDone);
+  return browserSpeak(text, onDone, slow ? 0.7 : 1);
 }
 
 /* ---------- 聞くモード（声を出せない場所向け：聞いて選ぶ） ---------- */
@@ -375,13 +377,16 @@ function renderListen(L) {
   const picked = L.answers[i];
   const done = picked !== undefined;
   const lang = S.profile.target_language;
-  const play = (slow) => { if (!slow) { speak(q.audio); return; } stopSpeaking(); browserSpeak(q.audio, undefined, 0.7); };
+  const play = (slow) => speak(q.audio, undefined, { cloud: true, slow });     // 聞き取りはAIの声（失敗・上限時は端末の声）
+  const next = L.questions[i + 1];
+  if (next) chunkForTts(cleanForSpeech(next.audio)).forEach((c) => cloudAudioUrl(c).catch(() => {}));   // 次の1問だけ先に用意
   const last = i === L.questions.length - 1;
   mount(...shell('home',
     h('p', { class: 'muted center', role: 'status' }, `${L.topic} · ${t('cards.progress', { n: i + 1, max: L.questions.length })}`),
     h('section', { class: 'card center' },
       h('div', { class: 'row' }, h('button', { type: 'button', class: 'primary', onclick: () => play(false) }, `🔊 ${t('listen.play')}`),
         h('button', { type: 'button', onclick: () => play(true) }, `🐢 ${t('listen.slow')}`)),
+      h('p', { class: 'muted small' }, t('listen.voice_note')),
       done ? [h('p', { class: 'flash-term', lang }, q.audio), S.profile.reading_mode !== 'none' && q.reading && h('p', { class: 'muted', lang }, q.reading), h('p', {}, q.translation)]
         : h('p', { class: 'muted small' }, t('listen.hidden'))),
     h('section', { class: 'card' }, h('p', {}, h('b', {}, q.question)),
@@ -393,10 +398,10 @@ function renderListen(L) {
     done && h('button', { class: 'primary big', onclick: () => {
       stopSpeaking();
       if (last) { saveListen({ lesson_id: L.lessonId, answers: L.answers }); return; }
-      L.current = i + 1; renderListen(L); if (L.answers[i + 1] === undefined) speak(L.questions[i + 1].audio);
+      L.current = i + 1; renderListen(L); if (L.answers[i + 1] === undefined) speak(L.questions[i + 1].audio, undefined, { cloud: true });
     } }, t(last ? 'listen.finish' : 'listen.next')),
     h('button', { class: 'ghost', onclick: () => { stopSpeaking(); renderHome(); } }, t('listen.pause'))));
-  if (i === 0 && !done) speak(q.audio);
+  if (i === 0 && !done) play(false);
 }
 
 async function saveListen(payload) {
