@@ -117,7 +117,7 @@ function renderLogin(message) {
     const { data, error } = kind === 'signup'
       ? await sb.auth.signUp({ ...creds, options: { data: { native_language: uiLang, target_language: cfg.LEARNING_PAIRS?.[uiLang] } } })   // 画面の言語＝母語。学ぶ言語はその組み合わせから決まる
       : await sb.auth.signInWithPassword(creds);
-    if (error) { msg.textContent = t('auth.error'); return; }
+    if (error) { msg.textContent = t(kind === 'signup' ? 'auth.signup_error' : 'auth.error'); return; }
     if (kind === 'signup' && !data.session) { msg.textContent = t('auth.confirm_email'); msg.className = 'muted'; return; }
   };
   const langs = Object.entries(cfg.UI_LANGUAGES || {});
@@ -128,13 +128,16 @@ function renderLogin(message) {
     h('h1', {}, t('app.name')),
     h('form', { onsubmit: run('login') }, email, pass, msg,
       h('button', { class: 'primary', type: 'submit' }, t('auth.login')),
-      h('button', { type: 'button', onclick: run('signup') }, t('auth.signup')))));
+      h('button', { type: 'button', onclick: run('signup') }, t('auth.signup'))),
+    h('p', { class: 'muted small' }, t('auth.data_note'))));
 }
 
 /* ---------- ホーム ---------- */
 async function loadProfile() {
-  const { data } = await sb.from('profiles').select('*').maybeSingle();
+  const [{ data }, access] = await Promise.all([sb.from('profiles').select('*').maybeSingle(), sb.from('account_access').select('role,monthly_cap_jpy,allow_ai_voice').maybeSingle()]);
   S.profile = data || { native_language: cfg.UI_LANGUAGE || 'ja', target_language: cfg.LEARNING_PAIRS?.[uiLang] || 'th', reading_mode: 'romanization', monthly_budget_jpy: null, profile_summary: '' };
+  const a = access.data;                  // テスターは上限が固定で、高い機能を使えない（実際の制限はサーバー側）
+  if (!access.error && a?.role !== 'full') Object.assign(S.profile, { tester: true, ai_voice: !!a?.allow_ai_voice, monthly_budget_jpy: a?.monthly_cap_jpy ?? 100 });
   if (data && data.native_language !== uiLang) await loadDict(data.native_language);   // 画面の言語は、母語に合わせる
   return S.profile;
 }
@@ -269,6 +272,7 @@ const player = new Audio();
 player.setAttribute('playsinline', '');
 const ttsCache = new Map();   // 同じ文の再生で費用を二重に払わない
 let speakToken = 0;           // 読み上げの中断・取り違え防止
+const hasAiVoice = () => !S.profile?.tester || S.profile.ai_voice;
 const speechCfg = () => cfg.SPEECH?.[S.profile?.target_language] || { lang: 'en-US', script: '[A-Za-z]', rate: 1 };
 const nativeSpeech = () => cfg.SPEECH?.[S.profile?.native_language] || { lang: 'en-US', rate: 1 };
 const voiceFor = (lang) => {
@@ -331,7 +335,7 @@ async function speak(text, onDone, { cloud = false, slow = false } = {}) {
   stopSpeaking();
   const my = speakToken;
   const clean = cleanForSpeech(text).slice(0, 500);
-  if ((V.cloud || cloud) && clean) {
+  if ((V.cloud || cloud) && clean && hasAiVoice()) {
     // 文ごとに分け、音声を並列で作りながら先頭から順に再生する（最初の音が出るまでを短くする）
     const chunks = chunkForTts(clean);
     const urls = chunks.map((c) => cloudAudioUrl(c).catch(() => null));
@@ -379,14 +383,14 @@ function renderListen(L) {
   const lang = S.profile.target_language;
   const play = (slow) => speak(q.audio, undefined, { cloud: true, slow });     // 聞き取りはAIの声（失敗・上限時は端末の声）
   const next = L.questions[i + 1];
-  if (next) chunkForTts(cleanForSpeech(next.audio)).forEach((c) => cloudAudioUrl(c).catch(() => {}));   // 次の1問だけ先に用意
+  if (next && hasAiVoice()) chunkForTts(cleanForSpeech(next.audio)).forEach((c) => cloudAudioUrl(c).catch(() => {}));   // 次の1問だけ先に用意
   const last = i === L.questions.length - 1;
   mount(...shell('home',
     h('p', { class: 'muted center', role: 'status' }, `${L.topic} · ${t('cards.progress', { n: i + 1, max: L.questions.length })}`),
     h('section', { class: 'card center' },
       h('div', { class: 'row' }, h('button', { type: 'button', class: 'primary', onclick: () => play(false) }, `🔊 ${t('listen.play')}`),
         h('button', { type: 'button', onclick: () => play(true) }, `🐢 ${t('listen.slow')}`)),
-      h('p', { class: 'muted small' }, t('listen.voice_note')),
+      hasAiVoice() && h('p', { class: 'muted small' }, t('listen.voice_note')),
       done ? [h('p', { class: 'flash-term', lang }, q.audio), S.profile.reading_mode !== 'none' && q.reading && h('p', { class: 'muted', lang }, q.reading), h('p', {}, q.translation)]
         : h('p', { class: 'muted small' }, t('listen.hidden'))),
     h('section', { class: 'card' }, h('p', {}, h('b', {}, q.question)),
@@ -690,8 +694,8 @@ function renderLesson() {
       h('button', { class: 'ghost', onclick: () => confirm(t('lesson.end_confirm')) && (endLive(), endLesson(L.id)) }, t('lesson.end'))),
     h('main', { class: 'lesson' }, banner, log),
     (form.onsubmit = send, form.append(err,
-      ...(canLive() ? [h('div', { class: 'live-bar' }, liveBtn, bargeBtn, meter, liveStatus)] : []),
-      h('details', { class: 'voice-settings' }, h('summary', {}, t('voice.settings')), h('div', { class: 'voice-bar' }, langBtn, toggle('autoRead', 'v_autoread', t('voice.autoread')), toggle('cloud', 'v_cloud', t('voice.cloud')), toggle('cloudListen', 'v_cloudlisten', t('voice.cloud_listen')), toggle('hands', 'v_hands', t('voice.hands')))),
+      ...(canLive() && !S.profile?.tester ? [h('div', { class: 'live-bar' }, liveBtn, bargeBtn, meter, liveStatus)] : []),
+      h('details', { class: 'voice-settings' }, h('summary', {}, t('voice.settings')), h('div', { class: 'voice-bar' }, langBtn, toggle('autoRead', 'v_autoread', t('voice.autoread')), hasAiVoice() && toggle('cloud', 'v_cloud', t('voice.cloud')), toggle('cloudListen', 'v_cloudlisten', t('voice.cloud_listen')), toggle('hands', 'v_hands', t('voice.hands')))),
       h('div', { class: 'row' }, micBtn, input, sendBtn)), form));
   scroll();
   if (L.turns === 0 && L.messages.length === 1 && V.autoRead) readReply(L.messages[0].text);   // 開始直後の先生の第一声
@@ -1120,10 +1124,10 @@ async function renderSettings() {
   const p = S.profile || await loadProfile();
   const modes = cfg.READING_MODES[p.target_language] || ['none'];
   const sel = h('select', {}, modes.map((m) => h('option', { value: m, selected: m === p.reading_mode }, t(`reading.${m}`))));
-  const budget = h('input', { type: 'number', min: 0, step: 100, inputmode: 'numeric', value: p.monthly_budget_jpy ?? cfg.MONTHLY_BUDGET_JPY_DEFAULT });
+  const budget = h('input', { type: 'number', disabled: p.tester, min: 0, step: 100, inputmode: 'numeric', value: p.monthly_budget_jpy ?? cfg.MONTHLY_BUDGET_JPY_DEFAULT });
   const msg = h('p', { class: 'muted', role: 'status' });
   const save = async () => {
-    const { error } = await sb.from('profiles').update({ reading_mode: sel.value, monthly_budget_jpy: Math.max(0, parseInt(budget.value, 10) || 0) }).eq('user_id', p.user_id);
+    const { error } = await sb.from('profiles').update({ reading_mode: sel.value, ...(p.tester ? {} : { monthly_budget_jpy: Math.max(0, parseInt(budget.value, 10) || 0) }) }).eq('user_id', p.user_id);
     msg.textContent = error ? t('error.unknown') : t('settings.saved');
     if (!error) await loadProfile();
   };

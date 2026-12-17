@@ -159,6 +159,25 @@ npx supabase functions deploy listen-start --remote
 npx supabase functions deploy listen-submit --remote
 ```
 
+## テスト配布（社内の人に試してもらう）
+
+- **招待制**：Supabase の Table Editor → `invited_emails` に行を追加（メール、上限、AIの声の許可）。招待のないメールは登録できない。
+- **テスターの上限**：1人は月100円（`invited_emails.monthly_cap_jpy`。登録後は `account_access.monthly_cap_jpy`）。全員の合計は月1000円（`app_settings.tester_total_cap_jpy`）。利用者は変更できない。
+- **テスターが使えない機能**：リアルタイム音声会話、AIの声（`allow_ai_voice` を true にすれば許可）。
+- **家族などを上限固定から外す**：`account_access.role` を `full` にする。
+- 費用は推定単価で数えるため、Google 側の支出上限・予算アラートも設定する。
+- 参加者には、授業の内容が保存されることを先に伝える。
+
+反映は、プロジェクトのフォルダーで次の順に実行する（データベースが先）:
+
+```bash
+npx supabase db push --remote
+```
+
+```bash
+npx supabase functions deploy --remote
+```
+
 ## 日本語学習版（タイ語話者向け。第2段階のプロトタイプ）
 同じアプリ・同じSupabaseで、アカウントごとに「母語→学習言語」が決まります。ログイン画面の「日本語／ภาษาไทย」で画面の言語を選んで新規登録すると、
 **ภาษาไทย を選んだアカウントは、タイ語の画面で日本語を学ぶ**（先生は日本語教師、マスコットは招き猫「マネキ」）設定になります。許可しているのは ja→th と th→ja の2通りだけです。

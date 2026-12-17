@@ -14,6 +14,7 @@ begin
 end $$;
 
 -- 2) 2人のユーザーを用意（profiles はトリガで自動作成される）
+update public.app_settings set invite_only = false;
 insert into auth.users (id, email) values
   ('aaaaaaaa-0000-0000-0000-000000000001','a@example.test'),
   ('bbbbbbbb-0000-0000-0000-000000000002','b@example.test');

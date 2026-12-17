@@ -16,7 +16,7 @@ async function setup() {
   await db.exec(readFileSync(new URL('./shim/supabase_shim.sql', import.meta.url), 'utf8'));
   for (const f of readdirSync(new URL('../supabase/migrations/', import.meta.url)).sort())
     await db.exec(readFileSync(new URL('../supabase/migrations/' + f, import.meta.url), 'utf8'));
-  await db.exec(`insert into auth.users (id) values ('${U}');`);
+  await db.exec(`update public.app_settings set invite_only = false; insert into auth.users (id) values ('${U}');`);
   await db.exec(`set role authenticated; select set_config('request.jwt.claim.sub','${U}', false);`);
   return db;
 }

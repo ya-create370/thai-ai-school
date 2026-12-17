@@ -24,10 +24,21 @@ export function createRepo(sb: Sb, userId: string): Repo {
   return {
     async getProfile(): Promise<Profile> {
       const cols = 'native_language,target_language,profile_summary,monthly_budget_jpy';
-      const got = await sb.from('profiles').select(cols).eq('user_id', userId).maybeSingle();
-      if (got.data) return got.data;
-      must(await sb.from('profiles').upsert({ user_id: userId }, { onConflict: 'user_id' }), 'profile upsert');
-      return must(await sb.from('profiles').select(cols).eq('user_id', userId).single(), 'profile');
+      const [got, access] = await Promise.all([sb.from('profiles').select(cols).eq('user_id', userId).maybeSingle(),
+        sb.from('account_access').select('role,monthly_cap_jpy,allow_ai_voice').eq('user_id', userId).maybeSingle()]);
+      let profile = got.data;
+      if (!profile) {
+        must(await sb.from('profiles').upsert({ user_id: userId }, { onConflict: 'user_id' }), 'profile upsert');
+        profile = must(await sb.from('profiles').select(cols).eq('user_id', userId).single(), 'profile');
+      }
+      const a = must(access, 'access') as { role: string; monthly_cap_jpy: number; allow_ai_voice: boolean } | null;
+      if (a?.role === 'full') return profile;
+      // 権限の行が無い場合も、安全側でテスター扱い。上限は本人が変えられない値を使う
+      return { ...profile, tester: true, ai_voice: !!a?.allow_ai_voice, monthly_budget_jpy: a?.monthly_cap_jpy ?? 100 };
+    },
+    async testerBudget(sinceIso) {
+      const rows = must(await sb.rpc('tester_budget', { p_since: sinceIso }), 'tester_budget') as { used: number; cap: number }[];
+      return { used: Number(rows[0]?.used ?? 0), cap: Number(rows[0]?.cap ?? 0) };
     },
     async usageSince(sinceIso) {
       return Number(must(await sb.rpc('usage_since', { p_since: sinceIso }), 'usage_since') ?? 0);

@@ -10,7 +10,7 @@ import { todayIn } from './srs.ts';
 // deno-lint-ignore no-explicit-any
 type AnyRec = Record<string, any>;
 
-export interface Profile { native_language: string; target_language: string; profile_summary: string; monthly_budget_jpy: number | null }
+export interface Profile { native_language: string; target_language: string; profile_summary: string; monthly_budget_jpy: number | null; tester?: boolean; ai_voice?: boolean }
 export interface StartContext {
   vocabulary: AnyRec[]; grammar: AnyRec[]; letters: AnyRec[];
   mistakes: { id: string; question: string; correct_answer: string; category: string }[];
@@ -29,6 +29,7 @@ export interface Usage { inputTokens: number; outputTokens: number; costJpy: num
 
 export interface Repo {
   getProfile(): Promise<Profile>;
+  testerBudget(sinceIso: string): Promise<{ used: number; cap: number }>;   // テスター全員の当月利用額と合計上限
   usageSince(sinceIso: string): Promise<number>;
   recentCalls(seconds: number): Promise<number>;
   logUsage(a: { lessonId: string | null; fn: string; model: string; usage: Usage; status: string }): Promise<void>;
@@ -62,6 +63,10 @@ async function gate(d: Deps, profile: Profile): Promise<{ block?: Reply; budget:
   const [used, recent] = await Promise.all([d.repo.usageSince(monthStartIso(today)), d.repo.recentCalls(CONFIG.RATE_LIMIT.WINDOW_SECONDS)]);
   const budget = budgetStatus(used, limit);
   if (budget.level === 'exceeded') return { budget, block: reply(402, { error: 'budget_exceeded', budget }) };
+  if (profile.tester) {                                   // テスターは、全員の合計にも上限がある
+    const all = await d.repo.testerBudget(monthStartIso(today));
+    if (all.used >= all.cap) return { budget, block: reply(402, { error: 'budget_exceeded', budget }) };
+  }
   if (isRateLimited(recent)) {
     return { budget, block: reply(429, { error: 'rate_limited', retry_after_seconds: CONFIG.RATE_LIMIT.WINDOW_SECONDS, budget }) };
   }
@@ -239,6 +244,7 @@ export async function lessonSpeak(d: Deps, body: AnyRec): Promise<Reply> {
   if ([...text].length > CONFIG.LIMITS.MAX_TTS_CHARS) return reply(400, { error: 'text_too_long', max: CONFIG.LIMITS.MAX_TTS_CHARS });
 
   const profile = await d.repo.getProfile();
+  if (profile.tester && !profile.ai_voice) return reply(403, { error: 'tester_restricted' });
   const { block } = await gate(d, profile);
   if (block) return block;                      // 予算超過・異常検知のときはAIを呼ばない（画面は端末の声に戻る）
 
@@ -282,6 +288,7 @@ export async function lessonListen(d: Deps, body: AnyRec): Promise<Reply> {
 export async function lessonLiveToken(d: Deps, body: AnyRec): Promise<Reply> {
   if (!body?.lesson_id) return reply(400, { error: 'bad_request' });
   const [lesson, profile] = await Promise.all([d.repo.getLesson(String(body.lesson_id)), d.repo.getProfile()]);
+  if (profile.tester) return reply(403, { error: 'tester_restricted' });          // リアルタイム音声は費用が高い
   if (!lesson) return reply(404, { error: 'lesson_not_found' });
   if (lesson.status !== 'active') return reply(409, { error: 'lesson_not_active' });
   if (lesson.turn_count >= CONFIG.LIMITS.MAX_TURNS_PER_LESSON) return reply(409, { error: 'turn_limit_reached', max: CONFIG.LIMITS.MAX_TURNS_PER_LESSON });

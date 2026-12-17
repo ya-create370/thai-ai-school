@@ -55,6 +55,7 @@ test('新規登録: 許可された組み合わせだけが profile に入り、
   const db = new PGlite();
   await db.exec(rd('tests/shim/supabase_shim.sql'));
   for (const f of readdirSync(new URL('../supabase/migrations/', import.meta.url)).sort()) await db.exec(rd('supabase/migrations/' + f));
+  await db.exec('update public.app_settings set invite_only = false');
   const ins = (id, meta) => db.query('insert into auth.users (id, raw_user_meta_data) values ($1, $2::jsonb)', [id, meta]);
   await ins('00000000-0000-0000-0000-00000000000a', JSON.stringify({ native_language: 'th', target_language: 'ja' }));
   await ins('00000000-0000-0000-0000-00000000000b', null);
