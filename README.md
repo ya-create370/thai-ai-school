@@ -162,6 +162,7 @@ npx supabase functions deploy listen-submit --remote
 ## テスト配布（社内の人に試してもらう）
 
 - **招待制**：Supabase の Table Editor → `invited_emails` に行を追加（メール、上限、AIの声の許可）。招待のないメールは登録できない。
+- **招待リンク**（メールアドレスが分からない相手向け）：Table Editor → `invite_links` に行を追加（`max_uses`＝人数。code は自動）。渡すリンクは `https://ya-create370.github.io/thai-ai-school/?invite=<code>`。14日で期限切れ。
 - **テスターの上限**：1人は月100円（`invited_emails.monthly_cap_jpy`。登録後は `account_access.monthly_cap_jpy`）。全員の合計は月1000円（`app_settings.tester_total_cap_jpy`）。利用者は変更できない。
 - **テスターが使えない機能**：リアルタイム音声会話、AIの声（`allow_ai_voice` を true にすれば許可）。
 - **家族などを上限固定から外す**：`account_access.role` を `full` にする。

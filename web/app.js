@@ -115,7 +115,8 @@ function renderLogin(message) {
     msg.textContent = '';
     const creds = { email: email.value.trim(), password: pass.value };
     const { data, error } = kind === 'signup'
-      ? await sb.auth.signUp({ ...creds, options: { data: { native_language: uiLang, target_language: cfg.LEARNING_PAIRS?.[uiLang] } } })   // 画面の言語＝母語。学ぶ言語はその組み合わせから決まる
+      ? await sb.auth.signUp({ ...creds, options: { emailRedirectTo: location.origin + location.pathname,
+        data: { native_language: uiLang, target_language: cfg.LEARNING_PAIRS?.[uiLang], ...(store.get('invite') ? { invite_code: store.get('invite') } : {}) } } })   // 画面の言語＝母語。学ぶ言語はその組み合わせから決まる
       : await sb.auth.signInWithPassword(creds);
     if (error) { msg.textContent = t(kind === 'signup' ? 'auth.signup_error' : 'auth.error'); return; }
     if (kind === 'signup' && !data.session) { msg.textContent = t('auth.confirm_email'); msg.className = 'muted'; return; }
@@ -1153,6 +1154,8 @@ async function loadDict(lang) {                 // 画面の文言を読み込�
   document.title = t('app.name');
 }
 async function boot() {
+  const invite = new URLSearchParams(location.search).get('invite');   // 招待リンクの番号は、登録まで端末に控える
+  if (invite) store.set('invite', invite);
   const saved = store.get('ui_lang');
   await loadDict(cfg.UI_LANGUAGES?.[saved] ? saved : (cfg.UI_LANGUAGE || 'ja'));
   if (!cfg.SUPABASE_URL || !cfg.SUPABASE_ANON_KEY) { mount(h('main', {}, h('p', { class: 'error' }, t('setup.missing_config')))); return; }

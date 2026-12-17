@@ -56,3 +56,17 @@ test('テスター: 合計の上限に達したら402。AIの声とリアルタ�
   assert.equal((await lessonLiveToken(t.d, { lesson_id: 'L' })).status, 403);
   assert.equal(over.called() + t.called(), 0);
 });
+
+test('招待リンク: 人数と期限の範囲だけ登録でき、テスターになる', async () => {
+  const d = await db();
+  await d.exec("insert into invite_links (code, max_uses) values ('ok', 1); insert into invite_links (code, expires_at) values ('old', now() - interval '1 day')");
+  const signup = (n, code) => d.query('insert into auth.users (id, email, raw_user_meta_data) values ($1, $2, $3::jsonb)',
+    [`00000000-0000-0000-0000-00000000000${n}`, `u${n}@example.com`, JSON.stringify({ invite_code: code })]);
+  await assert.rejects(signup(1, 'old'), /not_invited/);
+  await assert.rejects(signup(2, 'nope'), /not_invited/);
+  await signup(3, 'ok');
+  await assert.rejects(signup(4, 'ok'), /not_invited/);
+  assert.deepEqual((await d.query('select role, monthly_cap_jpy from account_access')).rows, [{ role: 'tester', monthly_cap_jpy: 100 }]);
+  await d.exec(`set role authenticated`);
+  await assert.rejects(d.query('select * from invite_links'));
+});
