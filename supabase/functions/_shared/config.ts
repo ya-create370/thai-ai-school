@@ -56,6 +56,7 @@ export const CONFIG = {
     MAX_OUTPUT_TOKENS_PHOTO: 1800,       // 写真の語の抽出
     MAX_IMAGE_BASE64_CHARS: 2_500_000,   // 写真（長辺1280px・JPEGで約0.4MB）の上限
     PHOTO_MAX_ITEMS: 8,   // 進級テストの問題生成
+    MAX_OUTPUT_TOKENS_LISTENING_QUIZ: 3500, // 「聞く」モードの問題（5問）の生成
     END_AI_ATTEMPTS: 2,                  // JSON検証に失敗したときの再試行を含む最大回数
   },
 

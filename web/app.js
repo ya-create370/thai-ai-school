@@ -169,15 +169,16 @@ async function renderHome() {
   const lang = p.target_language;
   const today = todayStr();
   const cnt = (table, build) => build(sb.from(table).select('id', { count: 'exact', head: true }).eq('language', lang));
-  const [ls, due1, due2, due3, mis, active, used, recent, days, vmast, levels] = await Promise.all([
+  const [ls, due1, due2, due3, mis, active, listening, used, recent, days, vmast, levels] = await Promise.all([
     sb.from('learning_state').select('*').eq('language', lang).maybeSingle(),
     cnt('vocabulary', (q) => q.lte('next_review_date', today)),
     cnt('grammar', (q) => q.lte('next_review_date', today)),
     cnt('letters', (q) => q.lte('next_review_date', today)),
     cnt('mistakes', (q) => q.in('retest_result', ['pending', 'wrong'])),
-    sb.from('lessons').select('id').eq('status', 'active').order('started_at', { ascending: false }).limit(1).maybeSingle(),
+    sb.from('lessons').select('id').eq('status', 'active').is('context->>mode', null).order('started_at', { ascending: false }).limit(1).maybeSingle(),
+    sb.from('lessons').select('id').eq('status', 'active').eq('language', lang).eq('context->>mode', 'listen').order('started_at', { ascending: false }).limit(1).maybeSingle(),
     sb.rpc('usage_since', { p_since: monthStart() }),
-    sb.from('lessons').select('id,started_at,status,turn_count,summary').eq('language', lang).order('started_at', { ascending: false }).limit(5),
+    sb.from('lessons').select('id,started_at,status,turn_count,summary,mode:context->>mode').eq('language', lang).order('started_at', { ascending: false }).limit(5),
     sb.from('lessons').select('started_at').eq('language', lang).gte('started_at', new Date(Date.now() - 120 * 86400000).toISOString()).order('started_at', { ascending: false }).limit(300),
     sb.from('vocabulary').select('mastery').eq('language', lang).limit(5000),
     loadLevels(lang),
@@ -189,6 +190,7 @@ async function renderHome() {
   const ratio = limit > 0 ? usedJpy / limit : 1;
   const level = ratio >= 1 ? 'exceeded' : ratio >= 0.9 ? 'warn90' : ratio >= 0.7 ? 'warn70' : 'ok';
   const pending = store.get('pending_end');
+  const pendingListen = store.get('pending_listen');
   const stat = (n, label) => h('div', { class: 'stat' }, h('b', {}, n ?? 0), h('span', {}, label));
 
   const startBtn = h('button', { class: 'primary big', disabled: level === 'exceeded' && !active.data,
@@ -200,7 +202,7 @@ async function renderHome() {
     h('div', { class: 'row between' }, h('h2', {}, t('home.recent')),
       h('button', { class: 'ghost', onclick: () => { S.karteTab = 'lessons'; go('karte'); } }, t('home.recent_all'))),
     (recent.data || []).length ? recent.data.map((l) => h('div', { class: 'item' },
-      h('div', { class: 'row between' }, h('b', {}, fmtDay(l.started_at)), h('span', { class: 'chip' }, t('home.recent_turns', { n: l.turn_count }))),
+      h('div', { class: 'row between' }, h('b', {}, fmtDay(l.started_at)), h('span', { class: 'chip' }, l.mode === 'listen' ? t('listen.chip') : t('home.recent_turns', { n: l.turn_count }))),
       l.summary && h('div', { class: 'muted recent-summary' }, l.summary))) : h('p', { class: 'muted' }, t('home.recent_none')));
   const lessonDays = (days.data || []).map((x) => dayOf(x.started_at));
   const streak = streakDays(lessonDays, today);
@@ -221,11 +223,16 @@ async function renderHome() {
     h('p', { class: 'hero-cheer' }, cheerLine),
     streak > 0 && h('p', { class: 'streak' }, `🔥 ${t('cheer.streak', { n: streak })}`),
     startBtn,
+    h('button', { class: 'ghost-on-brand', disabled: level === 'exceeded' && !listening.data, onclick: () => startListen(listening.data?.id) },
+      `🎧 ${t(listening.data ? 'listen.resume' : 'listen.start')}`),
     h('button', { class: 'ghost-on-brand', onclick: () => { S.karteTab = 'cards'; go('karte'); } }, due1.count ? t('home.cards_due', { n: due1.count }) : t('home.cards')));
   mount(...shell('home',
     pending && h('div', { class: 'banner warn90', role: 'alert' },
       h('b', {}, t('home.pending_title')), h('p', {}, t('home.pending_body')),
       h('button', { onclick: () => endLesson(pending.lesson_id) }, t('common.retry'))),
+    pendingListen && h('div', { class: 'banner warn90', role: 'alert' },
+      h('b', {}, t('home.pending_title')), h('p', {}, t('home.pending_body')),
+      h('button', { onclick: () => saveListen(pendingListen) }, t('common.retry'))),
     budgetBanner({ level }),
     h('div', { class: 'home-grid' },
       h('div', { class: 'home-main' }, startCard,
@@ -304,7 +311,7 @@ function playUrl(url) {
 }
 
 // 端末の声（ブラウザ標準。無料）
-function browserSpeak(text, onDone) {
+function browserSpeak(text, onDone, slow = 1) {
   if (!('speechSynthesis' in window)) { onDone?.(); return false; }
   const parts = splitByScript(text, speechCfg(), nativeSpeech().lang);
   if (!parts.length) { onDone?.(); return true; }
@@ -312,7 +319,7 @@ function browserSpeak(text, onDone) {
     const u = new SpeechSynthesisUtterance(p.text);
     u.lang = p.lang;
     const voice = voiceFor(p.lang); if (voice) u.voice = voice;
-    u.rate = p.lang === speechCfg().lang ? speechCfg().rate : nativeSpeech().rate;
+    u.rate = (p.lang === speechCfg().lang ? speechCfg().rate : nativeSpeech().rate) * slow;
     if (i === parts.length - 1) { u.onend = () => onDone?.(); u.onerror = () => onDone?.(); }
     window.speechSynthesis.speak(u);
   });
@@ -346,6 +353,70 @@ async function speak(text, onDone) {
     return true;
   }
   return browserSpeak(text, onDone);
+}
+
+/* ---------- 聞くモード（声を出せない場所向け：聞いて選ぶ） ---------- */
+async function startListen(id) {
+  unlockSpeech();
+  S.onLeave = stopSpeaking;
+  mount(...shell('home', h('p', { class: 'center', role: 'status' }, t('listen.preparing'))));
+  const r = await callFn('listen-start', id ? { lesson_id: id } : {});
+  if (!r.ok) { await renderHome(); showNotice(r.body?.error === 'budget_exceeded' ? t('budget.exceeded') : errText(r.body)); return; }
+  const { lesson_id: lessonId, questions, topic } = r.body;
+  const saved = store.get(`listen:${lessonId}`);
+  renderListen({ lessonId, topic, questions, answers: Array.isArray(saved) ? saved.slice(0, questions.length) : [] });
+}
+
+// 答えは端末にも残す（中断しても続きから。保存に成功したら消す）
+function renderListen(L) {
+  const i = Math.min(L.current ?? L.answers.length, L.questions.length - 1);
+  L.current = i;
+  const q = L.questions[i];
+  const picked = L.answers[i];
+  const done = picked !== undefined;
+  const lang = S.profile.target_language;
+  const play = (slow) => { if (!slow) { speak(q.audio); return; } stopSpeaking(); browserSpeak(q.audio, undefined, 0.7); };
+  const last = i === L.questions.length - 1;
+  mount(...shell('home',
+    h('p', { class: 'muted center', role: 'status' }, `${L.topic} · ${t('cards.progress', { n: i + 1, max: L.questions.length })}`),
+    h('section', { class: 'card center' },
+      h('div', { class: 'row' }, h('button', { type: 'button', class: 'primary', onclick: () => play(false) }, `🔊 ${t('listen.play')}`),
+        h('button', { type: 'button', onclick: () => play(true) }, `🐢 ${t('listen.slow')}`)),
+      done ? [h('p', { class: 'flash-term', lang }, q.audio), S.profile.reading_mode !== 'none' && q.reading && h('p', { class: 'muted', lang }, q.reading), h('p', {}, q.translation)]
+        : h('p', { class: 'muted small' }, t('listen.hidden'))),
+    h('section', { class: 'card' }, h('p', {}, h('b', {}, q.question)),
+      q.choices.map((c, ci) => h('button', { type: 'button', class: `option${done && ci === q.answer_index ? ' right' : ''}${done && ci === picked && ci !== q.answer_index ? ' wrong' : ''}`,
+        disabled: done, onclick: () => { L.answers[i] = ci; store.set(`listen:${L.lessonId}`, L.answers); renderListen(L); } },
+        `${done && ci === q.answer_index ? '✓ ' : done && ci === picked ? '✗ ' : ''}${c}`))),
+    done && h('section', { class: 'card', role: 'status' }, h('b', {}, t(picked === q.answer_index ? 'listen.correct' : 'listen.wrong')),
+      h('p', {}, q.explanation), h('p', { class: 'muted' }, `${q.term}（${q.term_reading}） ${q.term_meaning}`)),
+    done && h('button', { class: 'primary big', onclick: () => {
+      stopSpeaking();
+      if (last) { saveListen({ lesson_id: L.lessonId, answers: L.answers }); return; }
+      L.current = i + 1; renderListen(L); if (L.answers[i + 1] === undefined) speak(L.questions[i + 1].audio);
+    } }, t(last ? 'listen.finish' : 'listen.next')),
+    h('button', { class: 'ghost', onclick: () => { stopSpeaking(); renderHome(); } }, t('listen.pause'))));
+  if (i === 0 && !done) speak(q.audio);
+}
+
+async function saveListen(payload) {
+  stopSpeaking();
+  store.set('pending_listen', payload);                 // 保存に成功するまで端末にも保持
+  mount(...shell('home', h('p', { class: 'center', role: 'status' }, t('lesson.saving'))));
+  const r = await callFn('listen-submit', payload);
+  if (!r.ok) {
+    mount(...shell('home', h('section', { class: 'card' }, h('h2', {}, t('lesson.save_failed_title')), h('p', { class: 'error', role: 'alert' }, errText(r.body)),
+      h('button', { class: 'primary', onclick: () => saveListen(payload) }, t('common.retry')),
+      h('button', { class: 'ghost', onclick: () => renderHome() }, t('common.back')))));
+    return;
+  }
+  store.del('pending_listen'); store.del(`listen:${payload.lesson_id}`);
+  if (r.body.status === 'already_ended') { await renderHome(); return; }
+  mount(...shell('home',
+    h('section', { class: 'hero cheer-card' }, mascotEl('cheer', 'big'),
+      h('h2', {}, t('listen.score', { c: r.body.correct, t: r.body.total })),
+      h('p', { class: 'hero-sub' }, t('listen.saved'))),
+    h('button', { class: 'primary', onclick: () => renderHome() }, t('lesson.result.home'))));
 }
 
 async function startLesson() {
@@ -737,11 +808,11 @@ async function renderKarte() {
       h('div', { class: 'muted' }, m.reason),
       h('div', { class: 'muted small' }, t(`karte.mistake.retest.${m.retest_result}`)))) : [empty()]));
   } else {
-    const { data } = await sb.from('lessons').select('id,started_at,status,turn_count,summary').eq('language', lang).order('started_at', { ascending: false }).limit(50);
+    const { data } = await sb.from('lessons').select('id,started_at,status,turn_count,summary,mode:context->>mode').eq('language', lang).order('started_at', { ascending: false }).limit(50);
     body.append(...(data?.length ? data.map((l) => h('div', { class: 'item' },
       h('div', { class: 'row between' }, h('b', {}, new Date(l.started_at).toLocaleString()), h('span', { class: 'chip' }, t(`karte.lesson.status.${l.status}`))),
       l.summary && h('div', { class: 'pre' }, l.summary),
-      l.status === 'active' && h('button', { onclick: () => resumeLesson(l.id) }, t('home.resume')))) : [empty()]));
+      l.status === 'active' && h('button', { onclick: () => (l.mode === 'listen' ? startListen(l.id) : resumeLesson(l.id)) }, t('home.resume')))) : [empty()]));
   }
 }
 

@@ -288,5 +288,19 @@
   "photo.register": "お気に入りに登録",
   "photo.practice": "登録して、この語を練習する",
   "photo.none": "読み取れるタイ語の文字が見つかりませんでした。近づいて、もう一度撮ってみてください。",
-  "photo.privacy": "写真はAI（Google）に送って読み取ります。アプリには保存しません。人の顔や個人情報が写らないようにしてください。"
+  "photo.privacy": "写真はAI（Google）に送って読み取ります。アプリには保存しません。人の顔や個人情報が写らないようにしてください。",
+  "listen.start": "聞くだけで学ぶ（声を出さない）",
+  "listen.resume": "聞く練習を再開する",
+  "listen.preparing": "問題を作っています…（10〜20秒）",
+  "listen.play": "聞く",
+  "listen.slow": "ゆっくり",
+  "listen.hidden": "音声を聞いて答えてください。文字は答えたあとに出ます。",
+  "listen.correct": "正解です",
+  "listen.wrong": "不正解です。復習に入れておきます",
+  "listen.next": "次へ",
+  "listen.finish": "終わって保存する",
+  "listen.pause": "中断する（続きから再開できます）",
+  "listen.score": "{t}問中{c}問正解",
+  "listen.saved": "保存しました。間違えた語は、あとで復習に出ます。",
+  "listen.chip": "聞く練習"
 }

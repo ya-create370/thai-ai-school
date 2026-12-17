@@ -1,4 +1,4 @@
-import { INTERPRET_SCHEMA, LANGUAGE_NAMES, LESSON_END_SCHEMA, LEVELS, LEVEL_TEST_SCHEMA, PHOTO_SCHEMA, PROMPTS } from './generated/prompts.ts';
+import { INTERPRET_SCHEMA, LANGUAGE_NAMES, LESSON_END_SCHEMA, LEVELS, LEVEL_TEST_SCHEMA, LISTEN_SCHEMA, PHOTO_SCHEMA, PROMPTS } from './generated/prompts.ts';
 import { CONFIG } from './config.ts';
 
 const readingKind = (target: string): string => CONFIG.READING_KIND[target] ?? 'ローマ字';
@@ -64,6 +64,17 @@ export function buildLevelTestPrompt(a: { native: string; target: string; level:
   });
 }
 
+export function buildListenPrompt(a: { native: string; target: string; level: number; levelName: string; canDo: string; context: string }): string {
+  return fill(PROMPTS['listen'], {
+    NATIVE_LANGUAGE_NAME: LANGUAGE_NAMES[a.native] ?? a.native,
+    TARGET_LANGUAGE_NAME: LANGUAGE_NAMES[a.target] ?? a.target,
+    READING_KIND: readingKind(a.target),
+    LEVEL: String(a.level), LEVEL_NAME: a.levelName, CAN_DO: a.canDo,
+    COUNT: String(LISTEN_SCHEMA.properties.questions.minItems),
+    SCHEMA: JSON.stringify(LISTEN_SCHEMA), CONTEXT: a.context,
+  });
+}
+
 export function buildInterpretPrompt(a: { native: string; target: string; direction: 'listen' | 'speak' }): string {
   const nn = LANGUAGE_NAMES[a.native] ?? a.native, tn = LANGUAGE_NAMES[a.target] ?? a.target;
   const dir = a.direction === 'speak'
@@ -77,4 +88,4 @@ export function buildPhotoPrompt(a: { native: string; target: string }): string 
     READING_KIND: readingKind(a.target), MAX_ITEMS: String(CONFIG.LIMITS.PHOTO_MAX_ITEMS) });
 }
 
-export { INTERPRET_SCHEMA, LESSON_END_SCHEMA, LEVELS, LEVEL_TEST_SCHEMA, PHOTO_SCHEMA };
+export { INTERPRET_SCHEMA, LESSON_END_SCHEMA, LEVELS, LEVEL_TEST_SCHEMA, LISTEN_SCHEMA, PHOTO_SCHEMA };

@@ -22,6 +22,7 @@ export function render() {
   const interpretSchema = JSON.parse(readFileSync(path.join(promptsDir, 'interpret-schema.json'), 'utf8'));
   const photoSchema = JSON.parse(readFileSync(path.join(promptsDir, 'photo-schema.json'), 'utf8'));
   const levelTestSchema = JSON.parse(readFileSync(path.join(promptsDir, 'level-test-schema.json'), 'utf8'));
+  const listenSchema = JSON.parse(readFileSync(path.join(promptsDir, 'listen-schema.json'), 'utf8'));
   return `// 自動生成: node scripts/sync-shared.mjs （直接編集しない。元は prompts/）
 export const PROMPTS: Record<string, string> = ${JSON.stringify(prompts, null, 2)};
 // deno-lint-ignore no-explicit-any
@@ -33,6 +34,8 @@ export const LEVEL_TEST_SCHEMA: any = ${JSON.stringify(levelTestSchema, null, 2)
 export const INTERPRET_SCHEMA: any = ${JSON.stringify(interpretSchema, null, 2)};
 // deno-lint-ignore no-explicit-any
 export const PHOTO_SCHEMA: any = ${JSON.stringify(photoSchema, null, 2)};
+// deno-lint-ignore no-explicit-any
+export const LISTEN_SCHEMA: any = ${JSON.stringify(listenSchema, null, 2)};
 // 元は web/levels/（画面と同じ定義）。vocab = そのレベルを修了する目安の習得語数
 export const LEVELS: Record<string, { lv: number; stage: string; name: string; can: string; vocab: number; note: string }[]> = ${JSON.stringify(levels, null, 2)};
 `;

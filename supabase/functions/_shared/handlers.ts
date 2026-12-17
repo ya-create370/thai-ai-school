@@ -4,7 +4,7 @@ import { budgetStatus, estimateCostJpy, estimateLiveCostJpy, estimateTtsCostJpy,
 import { CONFIG } from './config.ts';
 import { buildApplyPayload, buildUnsummarizedPayload, plausibleAttempts, type ExistingMaps } from './lessonEnd.ts';
 import { parseJsonLoose, validate } from './jsonschema.ts';
-import { buildInterpretPrompt, buildLessonEndPrompt, buildLevelTestPrompt, buildPhotoPrompt, buildLivePrompt, buildSystemPrompt, buildTranscribePrompt, INTERPRET_SCHEMA, LESSON_END_SCHEMA, LEVELS, LEVEL_TEST_SCHEMA, PHOTO_SCHEMA, startInstruction } from './prompt.ts';
+import { buildInterpretPrompt, buildLessonEndPrompt, buildLevelTestPrompt, buildListenPrompt, buildPhotoPrompt, buildLivePrompt, buildSystemPrompt, buildTranscribePrompt, INTERPRET_SCHEMA, LESSON_END_SCHEMA, LEVELS, LEVEL_TEST_SCHEMA, LISTEN_SCHEMA, PHOTO_SCHEMA, startInstruction } from './prompt.ts';
 import { todayIn } from './srs.ts';
 
 // deno-lint-ignore no-explicit-any
@@ -457,4 +457,88 @@ export async function photoLearn(d: Deps, body: AnyRec): Promise<Reply> {
   const items = r.items.filter((it) => { const k = String(it.term).trim(); if (!k || seen.has(k)) return false; seen.add(k); return true; })
     .map((it) => ({ term: String(it.term).trim(), reading: String(it.reading ?? ''), meaning: String(it.meaning), example: String(it.example ?? ''), note: String(it.note ?? '') }));
   return reply(200, { scene: r.scene, items, budget: out.budget });
+}
+
+
+// ---------- 「聞く」モード（声を出せない場所向け。聞いて選ぶ） ----------
+// 授業の1回として lessons に保存し、context.mode = 'listen' で会話の授業と区別する。採点と復習日はコードで決める。
+export interface ListenQuestion {
+  audio: string; reading: string; translation: string; question: string; choices: string[]; answer_index: number;
+  explanation: string; term: string; term_reading: string; term_meaning: string;
+}
+
+export async function listenStart(d: Deps, body: AnyRec = {}, rnd: () => number = Math.random): Promise<Reply> {
+  // 作りかけ（未回答）があれば、AIを呼ばずに再開する
+  if (typeof body?.lesson_id === 'string') {
+    const open = await d.repo.getLesson(body.lesson_id);
+    if (open?.status === 'active' && open.context?.mode === 'listen') {
+      return reply(200, { lesson_id: open.id, topic: open.context.topic, questions: open.context.questions, resumed: true });
+    }
+  }
+  const profile = await d.repo.getProfile();
+  const { block, budget: gateBudget } = await gate(d, profile);
+  if (block) return block;
+  const lang = profile.target_language;
+  const [ctx, level] = await Promise.all([d.repo.loadStartContext(lang, todayIn(CONFIG.TIMEZONE, d.now())), d.repo.getLevel(lang)]);
+  const def = LEVELS[lang]?.[level - 1];
+  const system = buildListenPrompt({ native: profile.native_language, target: lang, level, levelName: def?.name ?? '', canDo: def?.can ?? '',
+    context: `${profile.profile_summary}\n${formatLessonContext(ctx)}`.trim() });
+
+  let quiz: { topic: string; questions: ListenQuestion[] } | null = null;
+  let used = gateBudget.used_jpy, budget = gateBudget;
+  const usage: Usage = { inputTokens: 0, outputTokens: 0, costJpy: 0 };
+  for (let attempt = 0; attempt < CONFIG.LIMITS.END_AI_ATTEMPTS && !quiz; attempt++) {
+    let out;
+    try {
+      out = await callAndLog(d, 'listen', null, { system, messages: [{ role: 'user', text: '聞き取り問題をJSONで出力してください。' }],
+        maxOutputTokens: CONFIG.LIMITS.MAX_OUTPUT_TOKENS_LISTENING_QUIZ }, profile, used);
+    } catch (e) { return aiFail(e); }
+    used += out.usage.costJpy; budget = out.budget;
+    usage.inputTokens += out.usage.inputTokens; usage.outputTokens += out.usage.outputTokens; usage.costJpy += out.usage.costJpy;
+    const parsed = parseJsonLoose(out.text);
+    if (validate(LISTEN_SCHEMA, parsed).length) continue;
+    const q = parsed as { topic: string; questions: ListenQuestion[] };
+    if (q.questions.every((x) => new Set(x.choices.map((c) => c.trim())).size === x.choices.length)) quiz = q;
+  }
+  if (!quiz) return reply(502, { error: 'invalid_ai_output' });
+
+  const questions = quiz.questions.map((q) => ({ ...q, ...shuffleQuestion(q, rnd) }));
+  const context = { ...ctx, mode: 'listen', topic: quiz.topic, questions };
+  const lessonId = await d.repo.createLesson({ language: lang, context });
+  await d.repo.appendTurn(lessonId, { userText: '', modelText: quiz.topic, usage, at: d.now().toISOString() });
+  return reply(200, { lesson_id: lessonId, topic: quiz.topic, questions, budget });
+}
+
+export async function listenSubmit(d: Deps, body: AnyRec): Promise<Reply> {
+  if (!body?.lesson_id) return reply(400, { error: 'bad_request' });
+  const lesson = await d.repo.getLesson(String(body.lesson_id));
+  if (!lesson) return reply(404, { error: 'lesson_not_found' });
+  if (lesson.context?.mode !== 'listen') return reply(400, { error: 'bad_request' });
+  if (lesson.status !== 'active') return reply(200, { status: 'already_ended' });
+  const questions = lesson.context.questions as ListenQuestion[];
+  const answers = body?.answers;
+  if (!Array.isArray(answers) || answers.length !== questions.length || !answers.every((a) => Number.isInteger(a) && a >= 0 && a <= 3)) {
+    return reply(400, { error: 'bad_request' });
+  }
+  const right = questions.map((q, i) => answers[i] === q.answer_index);
+  const correct = right.filter(Boolean).length;
+  const today = todayIn(CONFIG.TIMEZONE, d.now());
+  const existing = await d.repo.getExisting(lesson.language, { terms: questions.map((q) => q.term), patterns: [], symbols: [] });
+
+  // 復習日が来ていない語に正解しても、習得度は進めない（4択の正解だけで水増ししない）。間違いは常に反映する
+  const vocabulary = questions.map((q, i) => {
+    const e = existing.vocabulary.get(q.term);
+    const counts = !e || !right[i] || !e.nextReviewDate || e.nextReviewDate <= today;
+    return { term: q.term, reading: q.term_reading, meaning: q.term_meaning, example: q.audio,
+      attempts: counts ? 1 : 0, correct: counts && right[i] ? 1 : 0, hint_used: false };
+  });
+  const mistakes = questions.flatMap((q, i) => (right[i] ? [] : [{ question: `${q.audio} / ${q.question}`,
+    user_answer: q.choices[answers[i]], correct_answer: q.choices[q.answer_index], reason: q.explanation, category: 'context' }]));
+  const summary = `🎧 ${lesson.context.topic} (${correct}/${questions.length})`;
+  const payload = buildApplyPayload({ existing, validRetestIds: new Set(), today, aiResult: {
+    summary, next_plan: (lesson.context.next_plan as string) ?? '', profile_summary: '',
+    vocabulary, grammar: [], letters: [], mistakes, retests: [], skills: [] } });
+  payload.test = { total: questions.length, correct };
+  try { await d.repo.applyResult(lesson.id, payload); } catch { return reply(500, { error: 'save_failed' }); }
+  return reply(200, { status: 'saved', correct, total: questions.length, summary });
 }
