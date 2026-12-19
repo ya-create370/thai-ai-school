@@ -614,17 +614,6 @@ function renderLesson() {
     if (buf && live) { try { await live.playBuffer(buf); return; } catch { /* 端末の声に切り替え */ } }
     await new Promise((res) => speakExample(seg, res));
   };
-  function playExamples(segs) {
-    if (!live || !segs.length) return;
-    live.mute(true);
-    const jobs = segs.map((seg) => exampleBytes(seg));
-    const unmute = () => live?.mute(false);
-    live.whenIdle(async () => {
-      for (let i = 0; i < segs.length && live; i++) { await playExample(segs[i], jobs[i]); await new Promise((r) => setTimeout(r, 250)); }
-      unmute();
-    });
-    setTimeout(unmute, 30000);          // 何があっても30秒後にはマイクを戻す
-  }
   function exampleChips(bubbleEl, segs) {
     if (!bubbleEl || !segs.length) return;
     (bubbleEl.querySelector('.bubble') || bubbleEl).append(h('div', { class: 'examples' }, h('span', { class: 'muted' }, t('live.example')),
@@ -670,7 +659,7 @@ function renderLesson() {
           if (turn.user) L.messages.push({ role: 'user', text: turn.user });
           if (turn.model) L.messages.push({ role: 'model', text: turn.model });
           const segs = targetSegments(turn.model, speechCfg()).slice(0, 4);
-          exampleChips(liveModelBubble, segs); playExamples(segs);
+          exampleChips(liveModelBubble, segs);   // お手本は自動再生せず、🔊ボタンを押したときだけ再生する
           liveUserBubble = liveModelBubble = null;
           pendingLog.push(turn); flushLiveLog();
         },
